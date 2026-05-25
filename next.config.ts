@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  turbopack: {
+    root: process.cwd(),
+  },
+  allowedDevOrigins: ['nonstereotypic-vada-untabled.ngrok-free.dev'],
 };
 
 export default nextConfig;
