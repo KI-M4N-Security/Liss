@@ -1,10 +1,5 @@
 import { useRef, useState, useCallback } from 'react'
 
-interface AudioChunk {
-  blob: Blob
-  timestamp: number
-}
-
 export function useDualAudioCapture() {
   const [isCapturingTab, setIsCapturingTab] = useState(false)
   const [tabAudioLevel, setTabAudioLevel] = useState(0)
@@ -13,12 +8,10 @@ export function useDualAudioCapture() {
   const displayStreamRef = useRef<MediaStream | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const rafRef = useRef<number>(0)
+  const chunksRef = useRef<Blob[]>([])
 
   const startTabCapture = useCallback(async (
-    apiKey: string,
     onTranscribed: (text: string) => void,
-    authToken?: string,
-    userId?: string,
   ) => {
     try {
       setError(null)
@@ -48,23 +41,21 @@ export function useDualAudioCapture() {
         ? 'audio/webm;codecs=opus'
         : 'audio/webm'
 
+      chunksRef.current = []
+
       const recorder = new MediaRecorder(audioStream, { mimeType })
 
       recorder.ondataavailable = async (e) => {
         if (e.data.size > 0) {
-          const chunk: AudioChunk = { blob: e.data, timestamp: Date.now() }
+          chunksRef.current.push(e.data)
+          const fullBlob = new Blob(chunksRef.current, { type: mimeType })
 
           try {
             const formData = new FormData()
-            formData.append('audio', chunk.blob, `chunk-${chunk.timestamp}.webm`)
+            formData.append('audio', fullBlob, `tab-audio-${Date.now()}.webm`)
 
-            const headers_: Record<string, string> = {}
-            if (apiKey) headers_['x-api-key'] = apiKey
-            if (authToken) headers_['authorization'] = `Bearer ${authToken}`
-            if (userId) headers_['x-user-id'] = userId
-            const res = await fetch('/api/transcribe', {
+            const res = await fetch('/api/stt', {
               method: 'POST',
-              headers: headers_,
               body: formData,
             })
 
@@ -82,7 +73,7 @@ export function useDualAudioCapture() {
         setError('MediaRecorder error')
       }
 
-      recorder.start(5000)
+      recorder.start(2000)
       recorderRef.current = recorder
       setIsCapturingTab(true)
 
@@ -122,6 +113,7 @@ export function useDualAudioCapture() {
       audioContextRef.current.close()
       audioContextRef.current = null
     }
+    chunksRef.current = []
     setIsCapturingTab(false)
     setTabAudioLevel(0)
   }, [])

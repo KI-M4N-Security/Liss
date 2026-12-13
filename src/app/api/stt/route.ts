@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
     }
 
     const mimeType = audioFile.type || 'audio/webm'
+    const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm'
     const audioBuffer = Buffer.from(await audioFile.arrayBuffer())
 
     const params = new URLSearchParams({
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers: {
         Authorization: `Token ${apiKey}`,
-        'Content-Type': mimeType,
+        'Content-Type': cleanMime,
       },
       body: audioBuffer,
       signal: controller.signal,

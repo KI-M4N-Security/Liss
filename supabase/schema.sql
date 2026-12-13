@@ -336,3 +336,29 @@ $$;
 CREATE OR REPLACE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION handle_new_user();
+
+-- ===========================================================================
+-- Sales Copilot migration (additive, idempotent). Re-run this file to apply.
+-- Generalizes the investor schema into a multi-mode sales tool without data loss.
+-- ===========================================================================
+
+-- Meeting context on calls (investor_name/investor_firm kept; reused as prospect/business contact).
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS meeting_type  TEXT;      -- 'validar' | 'brief' | 'cierre' | 'investor'
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS business_name TEXT;
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS business_type TEXT;
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS preview_url   TEXT;
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS intake        JSONB DEFAULT '{}';   -- brief mode intake fields
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS objectives    JSONB DEFAULT '[]';   -- covered objective ids
+ALTER TABLE public.calls ADD COLUMN IF NOT EXISTS recap         JSONB DEFAULT '{}';   -- mode-specific recap artifact
+
+-- A detected item can now be a question, an objection, or a buying signal.
+ALTER TABLE public.call_questions ADD COLUMN IF NOT EXISTS item_type TEXT DEFAULT 'question';
+
+-- Sales modes use new category ids (precio, confianza, ...). The original CHECK
+-- constraints only allowed investor categories and would reject sales inserts — drop them.
+-- (Default Postgres inline-constraint names: <table>_<column>_check.)
+ALTER TABLE public.call_questions DROP CONSTRAINT IF EXISTS call_questions_category_check;
+ALTER TABLE public.answer_bank    DROP CONSTRAINT IF EXISTS answer_bank_category_check;
+
+-- CRM status is also broadened for sales outcomes; drop the investor-only CHECK.
+ALTER TABLE public.investor_crm   DROP CONSTRAINT IF EXISTS investor_crm_status_check;

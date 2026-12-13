@@ -14,7 +14,7 @@ import { useDualAudioCapture } from '@/hooks/useDualAudioCapture'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
 import { AfterCallPanel } from '@/components/call/AfterCallPanel'
-import type { CallQuestion, AnswerBankItem, QuestionCategory } from '@/types'
+import type { CallQuestion, QuestionCategory } from '@/types'
 import { toast } from 'sonner'
 
 interface EvidenceItem {
@@ -120,7 +120,7 @@ function QuestionCard({ question, onDelete, onAddToBank }: { question: CallQuest
               </div>
             )}
 
-            {question.strongAnswer && (
+            {safeAnswer(question.strongAnswer) && (
               <div className="glass-card rounded-xl p-4 border-gold/10">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-medium text-gold uppercase tracking-wider">
@@ -329,6 +329,7 @@ export default function CallPage() {
 
   const quickSearchRef = useRef(handleQuickSearch)
   quickSearchRef.current = handleQuickSearch
+  const quickSearchBusyRef = useRef(false)
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -425,14 +426,7 @@ export default function CallPage() {
   }
 
   async function startTabCapture() {
-    const saved = localStorage.getItem('liss-llm-config')
-    let apiKey = ''
-    if (saved) {
-      try { apiKey = JSON.parse(saved).apiKey || '' } catch {}
-    }
-    const token = session?.access_token
-    const uid = user?.id
-    tabAudio.startTabCapture(apiKey, handleTabTranscribed, token, uid)
+    tabAudio.startTabCapture(handleTabTranscribed)
   }
 
   async function stopLive() {
@@ -656,6 +650,10 @@ export default function CallPage() {
   }
 
   async function handleQuickSearch() {
+    if (quickSearchBusyRef.current) {
+      toast.error('Still processing previous question')
+      return
+    }
     if (isProcessing) return
 
     let searchText = ''
@@ -678,6 +676,7 @@ export default function CallPage() {
     }
 
     setIsProcessing(true)
+    quickSearchBusyRef.current = true
     const currentCallId = useCallStore.getState().callId
 
     try {
@@ -758,6 +757,7 @@ export default function CallPage() {
       toast.error('Quick search failed')
     } finally {
       setIsProcessing(false)
+      quickSearchBusyRef.current = false
     }
   }
 

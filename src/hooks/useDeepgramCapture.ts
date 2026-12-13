@@ -15,6 +15,8 @@ export function useDeepgramCapture() {
   const animationRef = useRef<number | null>(null)
   const onResultRef = useRef<((result: DeepgramResult) => void) | null>(null)
   const onErrorRef = useRef<((error: string) => void) | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const mimeTypeRef = useRef<string>('audio/webm')
 
   const start = useCallback(async (
     onResult?: (result: DeepgramResult) => void,
@@ -46,14 +48,18 @@ export function useDeepgramCapture() {
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm'
+      mimeTypeRef.current = mimeType
+      chunksRef.current = []
 
       const mediaRecorder = new MediaRecorder(stream, { mimeType })
 
       mediaRecorder.ondataavailable = async (e) => {
         if (e.data.size > 0) {
+          chunksRef.current.push(e.data)
+          const fullBlob = new Blob(chunksRef.current, { type: mimeType })
           try {
             const formData = new FormData()
-            formData.append('audio', e.data, `chunk-${Date.now()}.webm`)
+            formData.append('audio', fullBlob, `audio-${Date.now()}.webm`)
 
             const res = await fetch('/api/stt', {
               method: 'POST',
