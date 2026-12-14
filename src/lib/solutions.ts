@@ -2,6 +2,8 @@
 // Seeded from the real offers (restaurant retainer + Paradax tiers from MASTER-ROADMAP /
 // PITCH-STRATEGY-WEEK). Editable in /dashboard/playbook, stored in localStorage.
 
+import { markSettingsChanged } from './syncEvents'
+
 export interface Solution {
   id: string
   name: string
@@ -152,6 +154,7 @@ export function loadSolutions(): Solution[] {
 export function saveSolutions(list: Solution[]): void {
   if (typeof window === 'undefined') return
   localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  markSettingsChanged()
 }
 
 export function newSolution(): Solution {

@@ -1,7 +1,9 @@
 // Liss Sales Copilot — persistent Business Profile.
 // Our offer and positioning are constant across every meeting, so we store them once
 // and inject them into every prompt. This makes Liss specific even with zero document uploads.
-// Stored in localStorage (client) and passed to the API via the `x-business` header (base64 JSON).
+// Stored in localStorage (client, synced to Supabase by lib/cloudSync) and passed to the API via the `x-business` header (base64 JSON).
+
+import { markSettingsChanged } from './syncEvents'
 
 export interface BusinessProfile {
   /** who we are */
@@ -55,6 +57,7 @@ export function loadBusinessProfile(): BusinessProfile {
 export function saveBusinessProfile(profile: BusinessProfile): void {
   if (typeof window === 'undefined') return
   localStorage.setItem(STORAGE_KEY, JSON.stringify(profile))
+  markSettingsChanged()
 }
 
 /** Render the profile as a compact prompt fragment. */

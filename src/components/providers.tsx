@@ -12,7 +12,7 @@ interface AuthContextType {
   profile: Profile | null
   loading: boolean
   signIn: (email: string, password: string) => Promise<{ error?: string }>
-  signUp: (email: string, password: string) => Promise<{ error?: string; needsConfirmation?: boolean }>
+  signUp: (email: string, password: string, companyName?: string) => Promise<{ error?: string; needsConfirmation?: boolean }>
   signOut: () => Promise<void>
 }
 
@@ -32,7 +32,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .maybeSingle()
 
     if (data) {
-      setProfile(data as Profile)
+      let p = data as Profile
+      if (!p.company_name) {
+        const { data: userData } = await supabase.auth.getUser()
+        const fromSignup = userData.user?.user_metadata?.company_name as string | undefined
+        if (fromSignup) {
+          const { data: updated } = await supabase
+            .from('profiles')
+            .update({ company_name: fromSignup })
+            .eq('id', userId)
+            .select('*')
+            .single()
+          if (updated) p = updated as Profile
+        }
+      }
+      setProfile(p)
     } else if (!error) {
       const { data: userData } = await supabase.auth.getUser()
       const { data: created } = await supabase
@@ -80,11 +94,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {}
   }
 
-  async function signUp(email: string, password: string) {
+  async function signUp(email: string, password: string, companyName?: string) {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
+        // kept in user metadata so the company survives email confirmation (no session until then)
+        data: companyName ? { company_name: companyName } : undefined,
         emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/dashboard` : undefined,
       },
     })

@@ -1,5 +1,6 @@
 -- Liss Supabase Schema
--- Run this in your Supabase SQL Editor
+-- Run this whole file in the Supabase SQL Editor. It is idempotent: safe to re-run on a fresh
+-- project or on an existing one (it only adds what's missing).
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "vector";
@@ -126,12 +127,15 @@ DROP POLICY IF EXISTS "Users insert own profile" ON public.profiles;
 DROP POLICY IF EXISTS "Users update own profile" ON public.profiles;
 DROP POLICY IF EXISTS "Users read own documents" ON public.documents;
 DROP POLICY IF EXISTS "Users insert own documents" ON public.documents;
+DROP POLICY IF EXISTS "Users update own documents" ON public.documents;
 DROP POLICY IF EXISTS "Users delete own documents" ON public.documents;
 DROP POLICY IF EXISTS "Users read own chunks" ON public.document_chunks;
 DROP POLICY IF EXISTS "Users insert chunks" ON public.document_chunks;
+DROP POLICY IF EXISTS "Users delete own chunks" ON public.document_chunks;
 DROP POLICY IF EXISTS "Users read own calls" ON public.calls;
 DROP POLICY IF EXISTS "Users insert own calls" ON public.calls;
 DROP POLICY IF EXISTS "Users update own calls" ON public.calls;
+DROP POLICY IF EXISTS "Users delete own calls" ON public.calls;
 DROP POLICY IF EXISTS "Users read own questions" ON public.call_questions;
 DROP POLICY IF EXISTS "Users insert own questions" ON public.call_questions;
 DROP POLICY IF EXISTS "Users read own actions" ON public.call_actions;
@@ -164,6 +168,9 @@ CREATE POLICY "Users read own documents" ON public.documents
 CREATE POLICY "Users insert own documents" ON public.documents
   FOR INSERT WITH CHECK ((select auth.uid()) = user_id);
 
+CREATE POLICY "Users update own documents" ON public.documents
+  FOR UPDATE USING ((select auth.uid()) = user_id);
+
 CREATE POLICY "Users delete own documents" ON public.documents
   FOR DELETE USING ((select auth.uid()) = user_id);
 
@@ -178,6 +185,15 @@ CREATE POLICY "Users read own chunks" ON public.document_chunks
 
 CREATE POLICY "Users insert chunks" ON public.document_chunks
   FOR INSERT WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.documents
+      WHERE documents.id = document_chunks.document_id
+      AND documents.user_id = (select auth.uid())
+    )
+  );
+
+CREATE POLICY "Users delete own chunks" ON public.document_chunks
+  FOR DELETE USING (
     EXISTS (
       SELECT 1 FROM public.documents
       WHERE documents.id = document_chunks.document_id
@@ -362,3 +378,36 @@ ALTER TABLE public.answer_bank    DROP CONSTRAINT IF EXISTS answer_bank_category
 
 -- CRM status is also broadened for sales outcomes; drop the investor-only CHECK.
 ALTER TABLE public.investor_crm   DROP CONSTRAINT IF EXISTS investor_crm_status_check;
+
+-- ===========================================================================
+-- Sales Copilot v2: cloud sync for client dossiers, solutions catalog and business profile.
+-- Each row is the app's own JSON document; the client merges by updated_at (newest wins).
+-- Deletions are soft (deleted = true) so they propagate to every device.
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS public.sales_clients (
+  user_id    UUID NOT NULL DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  id         TEXT NOT NULL,
+  data       JSONB NOT NULL,
+  deleted    BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS public.sales_settings (
+  user_id          UUID PRIMARY KEY DEFAULT auth.uid() REFERENCES auth.users(id) ON DELETE CASCADE,
+  business_profile JSONB,
+  solutions        JSONB,
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.sales_clients  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Own sales clients" ON public.sales_clients;
+DROP POLICY IF EXISTS "Own sales settings" ON public.sales_settings;
+
+CREATE POLICY "Own sales clients" ON public.sales_clients
+  FOR ALL USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+
+CREATE POLICY "Own sales settings" ON public.sales_settings
+  FOR ALL USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);

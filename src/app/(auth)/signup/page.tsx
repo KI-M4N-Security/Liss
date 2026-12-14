@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/providers'
 import { supabase } from '@/lib/supabase'
+import { toast } from 'sonner'
 
 export default function SignupPage() {
   const [email, setEmail] = useState('')
@@ -24,7 +25,7 @@ export default function SignupPage() {
     setIsLoading(true)
     setError('')
 
-    const { error, needsConfirmation } = await signUp(email, password)
+    const { error, needsConfirmation } = await signUp(email, password, company)
     if (error) {
       setError(error)
       setIsLoading(false)
@@ -72,21 +73,21 @@ export default function SignupPage() {
               transition={{ duration: 0.8 }}
             >
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-xs text-gold font-medium mb-6">
-                10 minutes to a live copilot
+                Tu método de ventas, en directo
               </div>
               <h1 className="text-4xl font-bold tracking-tight mb-4">
-                Upload your deck.{' '}
-                <span className="gold-text">Get a copilot.</span>
+                Prepara, escucha{' '}
+                <span className="gold-text">y cierra.</span>
               </h1>
               <p className="text-muted-foreground leading-relaxed">
-                Liss reads your pitch deck, metrics, and notes. On your next investor call,
-                it listens and feeds you the perfect answer — with proof.
+                Liss conoce tus soluciones y a cada cliente. En la reunión te dice qué preguntar,
+                detecta Dolor, Dinero y Deseo, y al terminar te deja el resumen y el seguimiento.
               </p>
             </motion.div>
           </div>
 
           <div className="text-xs text-muted-foreground/60">
-            Free tier includes 3 calls/month + 1 company brain
+            Hecho en Dénia
           </div>
         </div>
       </div>
@@ -106,9 +107,9 @@ export default function SignupPage() {
           </div>
 
           <div className="mb-8">
-            <h2 className="text-3xl font-bold mb-2">Build your brain</h2>
+            <h2 className="text-3xl font-bold mb-2">Crea tu cuenta</h2>
             <p className="text-muted-foreground">
-              {confirmationEmail ? 'Confirm your email to continue' : 'Start your free Liss account'}
+              {confirmationEmail ? 'Confirma tu email para continuar' : 'Tu copiloto de ventas, listo en un minuto'}
             </p>
           </div>
 
@@ -122,38 +123,40 @@ export default function SignupPage() {
                 <Mail className="w-5 h-5 text-gold" />
               </div>
               <div>
-                <h3 className="font-semibold mb-1">Check your inbox</h3>
+                <h3 className="font-semibold mb-1">Revisa tu bandeja de entrada</h3>
                 <p className="text-sm text-muted-foreground">
-                  Supabase created the account for {confirmationEmail}, but your project requires email confirmation before login.
+                  Te hemos enviado un enlace a {confirmationEmail}. Ábrelo para activar la cuenta y entrar.
                 </p>
               </div>
               <button
                 onClick={async () => {
-                  await supabase.auth.resend({
+                  const { error } = await supabase.auth.resend({
                     type: 'signup',
                     email: confirmationEmail,
                     options: { emailRedirectTo: `${window.location.origin}/dashboard` },
                   })
+                  if (error) toast.error(error.message)
+                  else toast.success('Enlace reenviado')
                 }}
                 className="glass-card text-sm px-4 py-2.5 rounded-xl hover:bg-white/[0.04] transition"
               >
-                Resend confirmation email
+                Reenviar el enlace
               </button>
               <Link href="/login" className="block text-sm text-gold hover:text-gold-light">
-                Go to sign in
+                Ir a iniciar sesión
               </Link>
             </motion.div>
           ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-sm text-muted-foreground mb-2">Company name</label>
+              <label className="block text-sm text-muted-foreground mb-2">Empresa o marca</label>
               <div className="relative">
                 <Building2 className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type="text"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="Acme Inc."
+                  placeholder="Paradax"
                   className="w-full bg-white/5 border border-border rounded-xl py-3.5 pl-11 pr-4 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 transition text-sm"
                 />
               </div>
@@ -167,7 +170,7 @@ export default function SignupPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="founder@startup.com"
+                  placeholder="tu@email.com"
                   className="w-full bg-white/5 border border-border rounded-xl py-3.5 pl-11 pr-4 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 transition text-sm"
                   required
                 />
@@ -175,14 +178,14 @@ export default function SignupPage() {
             </div>
 
             <div>
-              <label className="block text-sm text-muted-foreground mb-2">Password</label>
+              <label className="block text-sm text-muted-foreground mb-2">Contraseña</label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Create a password"
+                  placeholder="Mínimo 8 caracteres"
                   className="w-full bg-white/5 border border-border rounded-xl py-3.5 pl-11 pr-11 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 transition text-sm"
                   required
                   minLength={8}
@@ -216,7 +219,7 @@ export default function SignupPage() {
                 <div className="w-5 h-5 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
               ) : (
                 <>
-                  Create Account <ArrowRight className="w-4 h-4" />
+                  Crear cuenta <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
@@ -224,9 +227,9 @@ export default function SignupPage() {
           )}
 
           {!confirmationEmail && <p className="mt-8 text-center text-sm text-muted-foreground">
-            Already have an account?{' '}
+            ¿Ya tienes cuenta?{' '}
             <Link href="/login" className="text-gold hover:text-gold-light font-medium">
-              Sign in
+              Entrar
             </Link>
           </p>}
         </motion.div>

@@ -1,15 +1,41 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, Brain, Phone, ScrollText, FileText, Settings,
-  LogOut, Menu, ChevronLeft, Sparkles, Users, BookOpen
+  LogOut, Menu, ChevronLeft, Users, BookOpen
 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useAuth } from '@/components/providers'
 import { AuthGuard } from '@/components/shared/auth-guard'
+import { startCloudSync, type SyncStatus } from '@/lib/cloudSync'
+
+const SYNC_LABELS: Record<SyncStatus, { text: string; dot: string; title: string }> = {
+  idle: { text: 'Local', dot: 'bg-muted-foreground/40', title: 'Guardado en este navegador' },
+  syncing: { text: 'Sincronizando', dot: 'bg-gold animate-pulse', title: 'Guardando en la nube' },
+  ok: { text: 'En la nube', dot: 'bg-green-400', title: 'Clientes, soluciones y perfil sincronizados' },
+  offline: { text: 'Sin conexión', dot: 'bg-amber-400', title: 'Se guarda en local y se sincroniza al volver' },
+  'needs-schema': { text: 'Falta el SQL', dot: 'bg-red-400', title: 'Ejecuta supabase/schema.sql para activar la sincronización' },
+}
+
+/** Keeps the sales memory (clients, solutions, profile) in sync with Supabase. */
+function CloudSyncStatus() {
+  const { user } = useAuth()
+  const [status, setStatus] = useState<SyncStatus>('idle')
+  useEffect(() => {
+    if (!user?.id) return
+    return startCloudSync(user.id, setStatus)
+  }, [user?.id])
+  const s = SYNC_LABELS[status]
+  return (
+    <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground/70" title={s.title}>
+      <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
+      <span>{s.text}</span>
+    </div>
+  )
+}
 
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Panel' },
@@ -88,7 +114,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
                 {profile.company_name?.charAt(0) || 'U'}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium truncate">{profile.company_name || 'Founder'}</p>
+                <p className="text-xs font-medium truncate">{profile.company_name || 'Tu cuenta'}</p>
                 <p className="text-xs text-muted-foreground truncate">{profile.email}</p>
               </div>
             </div>
@@ -98,10 +124,10 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             className={`flex items-center gap-3 text-muted-foreground hover:text-destructive transition w-full ${
               collapsed ? 'justify-center' : 'px-3'
             } py-2.5 text-sm rounded-xl hover:bg-destructive/5`}
-            title={collapsed ? 'Sign Out' : undefined}
+            title={collapsed ? 'Salir' : undefined}
           >
             <LogOut className="w-4.5 h-4.5" />
-            {!collapsed && <span>Sign Out</span>}
+            {!collapsed && <span>Salir</span>}
           </button>
         </div>
       </div>
@@ -163,10 +189,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </button>
             <div className="flex-1" />
             <div className="flex items-center gap-3">
-              <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground/60">
-                <Sparkles className="w-3 h-3 text-gold" />
-                <span>Free Plan</span>
-              </div>
+              <CloudSyncStatus />
             </div>
           </header>
 
