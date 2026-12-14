@@ -199,7 +199,12 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
             headers,
             body: JSON.stringify({
               recap: { type: json.type || mode.recapType, data: json.data || {} },
-              ...(typeof json.data?.summary === 'string' ? { summary: json.data.summary } : {}),
+              summary:
+                typeof json.data?.summary === 'string'
+                  ? json.data.summary
+                  : json.type === 'threed'
+                    ? [json.data?.verdict, json.data?.situationA].filter(Boolean).join(' · ')
+                    : undefined,
             }),
           }).catch(() => {}),
         )
@@ -918,7 +923,7 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
         </div>
       </div>
 
-      <div className="flex border-b border-border overflow-x-auto">
+      <div className="flex border-b border-border overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(tab => (
           <button
             key={tab.id}

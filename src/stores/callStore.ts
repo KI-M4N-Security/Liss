@@ -1,3 +1,4 @@
+import { phraseKey } from '@/lib/salesMethod'
 import { create } from 'zustand'
 import type { Call, CallQuestion, CallAction } from '@/types'
 import { DEFAULT_MODE_ID, type MeetingModeId } from '@/lib/modes'
@@ -98,7 +99,7 @@ export const useCallStore = create<CallState>((set) => ({
       // keep every literal expression heard this call, newest first, no duplicates
       const seen = new Set<string>()
       const mirrorTerms = [...coach.mirror, ...state.mirrorTerms].filter((t) => {
-        const k = t.trim().toLowerCase()
+        const k = phraseKey(t)
         if (!k || seen.has(k)) return false
         seen.add(k)
         return true

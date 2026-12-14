@@ -21,7 +21,7 @@ import {
 import { getMode, categoryLabel, type MeetingMode } from '@/lib/modes'
 import { llmHeaders, salesContextPayload } from '@/lib/llmClient'
 import { loadSolutions, type Solution } from '@/lib/solutions'
-import { emptyThreeD, threeDReady, type CallPhaseId } from '@/lib/salesMethod'
+import { emptyThreeD, questionSentences, threeDReady, type CallPhaseId } from '@/lib/salesMethod'
 import { useClientStore } from '@/stores/clientStore'
 import type { CallQuestion, QuestionCategory } from '@/types'
 import { toast } from 'sonner'
@@ -356,6 +356,9 @@ export default function CallPage() {
   const updateClient = useClientStore((s) => s.update)
   const addClientVocabulary = useClientStore((s) => s.addVocabulary)
   const coachBusyRef = useRef(false)
+  /** something was said while the coach was busy: run once more when it finishes */
+  const coachPendingRef = useRef(false)
+  const [answering, setAnswering] = useState(0)
   const lastCoachLenRef = useRef(0)
   const sttFallbackRef = useRef(false)
   const lastSttErrorRef = useRef(0)
@@ -388,7 +391,7 @@ export default function CallPage() {
 
   // While live, one coach tick keeps phase, checkpoints, 3D, questions and mirroring fresh.
   useEffect(() => {
-    if (phase !== 'live' || !isSales) return
+    if (phase === 'idle' || !isSales) return
     const id = setInterval(() => {
       void refreshCoach()
     }, 20000)
@@ -641,7 +644,10 @@ export default function CallPage() {
     if (!text.trim()) return
     // skip if nothing new was said, and never overlap (a local model may take a few seconds)
     if (!force && text.length === lastCoachLenRef.current) return
-    if (coachBusyRef.current) return
+    if (coachBusyRef.current) {
+      coachPendingRef.current = true
+      return
+    }
     coachBusyRef.current = true
     setCoachLoading(true)
     lastCoachLenRef.current = text.length
@@ -655,6 +661,7 @@ export default function CallPage() {
           mode: modeId,
           transcript: text,
           franTalkPct: measured,
+          covered: useCallStore.getState().coveredObjectives,
           minutes: startTime ? Math.floor((nowMs() - startTime) / 60000) : 0,
           ctx: salesContextPayload(useCallStore.getState().clientId),
         }),
@@ -683,6 +690,10 @@ export default function CallPage() {
       // keep the last coach state on network/model errors
     } finally {
       coachBusyRef.current = false
+      if (coachPendingRef.current) {
+        coachPendingRef.current = false
+        setTimeout(() => void refreshCoach(true), 0)
+      }
       setCoachLoading(false)
     }
   }
@@ -794,19 +805,25 @@ export default function CallPage() {
   async function handleManualSubmit() {
     const typed = manualInput.trim()
     if (!typed) return
-    // Typed notes feed the conversation too, so the coach (phase, 3D, questions) works in person.
+    // Typing never blocks: the line goes into the conversation at once and the input clears.
+    setManualInput('')
     if (manualSpeaker === 'fran') {
       addTranscript(`Fran: ${typed}\n`)
       addConversationEntry({ speaker: 'founder', text: typed, timestamp: nowMs() })
-      setManualInput('')
       if (isSales) void refreshCoach(true)
       return
     }
-    setIsProcessing(true)
     addTranscript(`Cliente: ${typed}\n`)
     addConversationEntry({ speaker: 'investor', text: typed, timestamp: nowMs() })
-    const currentCallId = useCallStore.getState().callId
+    if (isSales) void refreshCoach(true)
+    // Only a real question from the client gets a suggested answer (in the background).
+    const isQuestion = /\?|^\s*¿|^\s*(qu[eé]|cu[aá]nto|c[oó]mo|por qu[eé]|d[oó]nde|cu[aá]ndo|y si)\b/i.test(typed)
+    if (isQuestion) void answerClientQuestion(questionSentences(typed))
+  }
 
+  async function answerClientQuestion(questionText: string) {
+    setAnswering((n) => n + 1)
+    const currentCallId = useCallStore.getState().callId
     try {
       const session = await supabase.auth.getSession()
       const token = session.data.session?.access_token
@@ -814,28 +831,21 @@ export default function CallPage() {
       if (token && user?.id) {
         const matchRes = await fetch('/api/answers/match', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-            'x-user-id': user.id,
-          },
-          body: JSON.stringify({ question_text: manualInput }),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'x-user-id': user.id },
+          body: JSON.stringify({ question_text: questionText }),
         })
         if (matchRes.ok) {
           const matchData = await matchRes.json()
-          if (matchData.match && matchData.score >= 0.2) {
-            preparedAnswer = matchData.match
-          }
+          if (matchData.match && matchData.score >= 0.2) preparedAnswer = matchData.match
         }
       }
 
       let question: CallQuestion
-
       if (preparedAnswer) {
         question = {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
-          question_text: manualInput,
+          question_text: questionText,
           category: (preparedAnswer.category as QuestionCategory) || 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: (preparedAnswer.short_answer as string) || '',
@@ -849,43 +859,33 @@ export default function CallPage() {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: await getRequestHeaders(),
-          body: JSON.stringify({ action: 'answer', question: manualInput, category: 'otro', mode: modeId, ctx: salesContextPayload(clientId) }),
+          body: JSON.stringify({ action: 'answer', question: questionText, category: 'otro', mode: modeId, ctx: salesContextPayload(clientId) }),
         })
-
         if (!res.ok) {
           const errData = await res.json().catch(() => ({ error: 'Request failed' }))
-          toast.error(errData.error || 'Answer generation failed')
+          toast.error(errData.error || 'No se pudo preparar la respuesta')
           return
         }
-
         const data = await res.json()
-
         question = {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
-          question_text: manualInput,
+          question_text: questionText,
           category: 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: data.shortAnswer || '',
           strongAnswer: data.strongAnswer || '',
           followUpQuestion: data.followUpQuestion || '',
           redFlags: data.redFlags || [],
-          evidence: (data.keyEvidence || []).map((e: string) => ({
-            source: 'Founder Brain',
-            content: e,
-            document_id: '',
-          })),
+          evidence: (data.keyEvidence || []).map((e: string) => ({ source: 'Founder Brain', content: e, document_id: '' })),
           risk_level: data.redFlags?.length > 2 ? 'high' : data.redFlags?.length > 0 ? 'medium' : 'low',
         }
       }
-
       addQuestion(question)
-      setManualInput('')
-      if (isSales) void refreshCoach(true)
     } catch {
-      toast.error('Answer generation failed')
+      toast.error('No se pudo preparar la respuesta')
     } finally {
-      setIsProcessing(false)
+      setAnswering((n) => Math.max(0, n - 1))
     }
   }
 
@@ -1289,20 +1289,17 @@ export default function CallPage() {
               />
               <button
                 onClick={handleManualSubmit}
-                disabled={isProcessing || !manualInput.trim()}
+                disabled={!manualInput.trim()}
                 className="w-full gold-gradient text-primary-foreground font-semibold py-2.5 rounded-xl hover:opacity-90 transition flex items-center justify-center gap-2 text-sm disabled:opacity-50"
               >
-                {isProcessing ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                    Analyzing...
-                  </>
-                ) : (
-                  <>
-                    Respuesta <Send className="w-3.5 h-3.5" />
-                  </>
-                )}
+                Añadir <Send className="w-3.5 h-3.5" />
               </button>
+              {answering > 0 && (
+                <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                  <span className="w-3 h-3 border-2 border-gold/30 border-t-gold rounded-full animate-spin" />
+                  Preparando la respuesta a su pregunta…
+                </p>
+              )}
               <button
                 onClick={() => void startLive()}
                 className="text-xs text-gold hover:text-gold-light transition w-full text-center"

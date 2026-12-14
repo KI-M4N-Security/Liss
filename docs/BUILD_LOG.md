@@ -56,3 +56,30 @@ See `docs/liss-sales-copilot.md` §8 for the design.
 - WAVE 1 b5dc674 core (modes, businessProfile, prompts, api/chat, callStore, schema).
 - WAVE 2 f9bf6ae live UI (mode selector, objective tracker, next move, ES detection gate).
 - WAVE 3 0ed7882 recap tab, Business Profile settings, Spanish landing/dashboard.
+
+## 2026-12-14 — new Supabase + local Nemotron, verified end to end
+
+**Supabase** (project `liss`, Kiman org, eu-central-1): schema applied, 10 tables + `match_documents` respond with RLS,
+redirects for localhost 3000/3001/3002, email confirmation ON. Cloud sync of clients / catalog / business profile.
+
+**Local model**: `LLM_PROVIDER=ollama` + `NEXT_PUBLIC_LLM_PROVIDER=ollama` make Nemotron 3 Nano 4B the default.
+Needs WSL/Docker stopped on this 16 GB machine (then ~3 GB free; model runs fully in the GTX 1660's VRAM).
+Timings: coach tick 9-30 s, 3D recap ~10 s, Preparar ~20 s.
+
+**Guardrails that keep a 4B model on the method** (`lib/salesMethod.ts`):
+- the "síes" (marco, confirma dolor, prioridad 1-10, fecha, presupuesto, decisor, cierre) are detected from the
+  conversation itself (Fran frames/recaps/asks → client says yes or gives a number), never trusted to the model
+- other checkpoints need a quote that is really in the conversation
+- 3D level ≥ 2 needs the client's own words; a paraphrase is replaced by the client's literal sentence for that D,
+  or demoted to "indicio" if the client never said it
+- the method decides the next move at each gate; premature "agenda la propuesta" is replaced by the current step
+- suggested questions never repeat what Fran asked or echo the client's own question
+- mirroring / vocabulary keep only the client's literal expressions (no Fran lines, no duplicates, no bare "sí")
+- Preparar opener = the model's hook + Fran's F1 frame verbatim; no invented facts; no two questions alike
+
+**Verified in the app (logged in, Ca Pepa Teresa, typed meeting)**: Preparar → cheat sheet in the call → coach ticks
+F1 1/1, F2 4/4, F3 2/2 with síes 3/4 → "Tiene las 3D" → recap PROPUESTA (3/3 runs) → "Preparar llamada de propuesta"
+moves the client to `propuesta` and preloads the Propuesta meeting → call row saved with objectives + recap.
+
+**Not verified**: live microphone / tab audio (the browser pane blocks the mic), the Propuesta call itself,
+Deepgram with the new segmenting on a real call.

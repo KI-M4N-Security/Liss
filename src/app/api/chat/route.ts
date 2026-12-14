@@ -31,7 +31,7 @@ import {
   safeJsonParse,
   type LLMConfig,
 } from '@/lib/llmServer'
-import { normalizeThreeD } from '@/lib/salesMethod'
+import { GATE_MOVES, askedQuestions, isEchoedInstruction, isRepeatQuestion, normalizeThreeD, quoteInTranscript, groundThreeD, detectGates, DETERMINISTIC_GATES, LATE_MOVE, FRAME_LINE, clientPhrases, clientText } from '@/lib/salesMethod'
 
 function clip(v: unknown, max: number): string {
   return typeof v === 'string' ? v.slice(0, max) : ''
@@ -103,22 +103,53 @@ export async function POST(req: NextRequest) {
         const p = safeJsonParse<Record<string, unknown>>(response) || {}
         const validIds = new Set(mode.objectives.map((o) => o.id))
         const sol = (p.solution && typeof p.solution === 'object' ? p.solution : {}) as Record<string, unknown>
+
+        // Checkpoints: per-id booleans (reliable on small models) + legacy id list + what the call already had.
+        const checks = (p.checks && typeof p.checks === 'object' ? p.checks : {}) as Record<string, unknown>
+        // A checkpoint counts only with a quote that really is in the conversation.
+        // The "síes" (frame, pain recap, priority, date, budget, decisor, close) come from the conversation itself.
+        const gates = detectGates(String(transcript))
+        const coveredSet = new Set<string>([
+          ...Object.entries(checks)
+            .filter(([k, v]) => !DETERMINISTIC_GATES.has(k) && quoteInTranscript(v, String(transcript)))
+            .map(([k]) => k),
+          ...gates,
+          ...strList(body.covered, 20, 40),
+        ])
+        const covered = mode.objectives.map((o) => o.id).filter((id) => coveredSet.has(id) && validIds.has(id))
+
+        // Never suggest what Fran already asked.
+        const asked = [
+          ...askedQuestions(String(transcript)),
+          ...(clientText(String(transcript)).match(/[¿]?[^.?!¿]*\?/g) || []).map((q) => q.trim()),
+        ]
         const questions = Array.isArray(p.questions)
           ? (p.questions as Record<string, unknown>[])
-              .filter((q) => q && typeof q.q === 'string' && q.q.trim())
+              .filter((q) => q && typeof q.q === 'string' && q.q.trim() && !isRepeatQuestion(q.q, asked))
               .slice(0, 3)
               .map((q) => ({ q: clip(q.q, 200), why: clip(q.why, 120), target: clip(q.target, 20) || 'contexto' }))
           : []
+
+        // The method decides the next move when the next missing checkpoint is a "sí" gate.
+        const nextObjective = mode.objectives.find((o) => !coveredSet.has(o.id))
+        const gateMove = nextObjective?.yes
+          ? GATE_MOVES[nextObjective.id]
+          : // a small model loves to jump to "book the proposal": keep it on the current checkpoint
+            nextObjective && !['presupuesto', 'decisor', 'siguiente'].includes(nextObjective.id) && LATE_MOVE.test(String(p.move || ''))
+            ? `Antes de avanzar: ${nextObjective.label.toLowerCase()}. ${nextObjective.hint}`
+            : ''
+        const nextPhase = nextObjective?.phase
+
         return NextResponse.json({
-          phase: ['f1', 'f2', 'f3', 'f4'].includes(String(p.phase)) ? p.phase : null,
-          covered: strList(p.covered, 20, 40).filter((id) => validIds.has(id)),
-          threeD: normalizeThreeD(p.threeD),
+          phase: nextPhase || (covered.length === mode.objectives.length ? (mode.phases?.slice(-1)[0] ?? 'f4') : ['f1', 'f2', 'f3', 'f4'].includes(String(p.phase)) ? p.phase : null),
+          covered,
+          threeD: groundThreeD(normalizeThreeD(p.threeD), String(transcript)),
           questions,
           reinforce: strList(p.reinforce, 2),
-          mirror: strList(p.mirror, 6, 80),
+          mirror: clientPhrases(strList(p.mirror, 10, 120), String(transcript), 6),
           solution: { id: clip(sol.id, 60), fit: Math.max(0, Math.min(100, Number(sol.fit) || 0)), why: clip(sol.why, 200) },
-          alert: clip(p.alert, 200),
-          move: clip(p.move, 200),
+          alert: isEchoedInstruction(clip(p.alert, 200)) ? '' : clip(p.alert, 200),
+          move: gateMove || (isEchoedInstruction(clip(p.move, 200)) ? '' : clip(p.move, 200)),
           franTalk: Number.isFinite(Number(p.franTalk)) ? Math.max(0, Math.min(100, Math.round(Number(p.franTalk)))) : null,
         })
       }
@@ -133,10 +164,16 @@ export async function POST(req: NextRequest) {
           fitSolutionId: clip(p.fitSolutionId, 60),
           fitWhy: clip(p.fitWhy, 300),
           hypothesis: { dolor: clip(hyp.dolor, 300), dinero: clip(hyp.dinero, 300), deseo: clip(hyp.deseo, 300) },
-          opener: clip(p.opener, 500),
+          // Connection from the model + Fran's frame verbatim (F1: duración, preguntas primero, ¿te parece bien?).
+          opener: [clip(p.hook || p.opener, 260), FRAME_LINE].filter(Boolean).join(' '),
           questions: Array.isArray(p.questions)
             ? (p.questions as Record<string, unknown>[])
                 .filter((q) => q && typeof q.q === 'string')
+                .filter((q, i, arr) => {
+                  // no two questions opening the same way ("¿Qué harías si…" ×3)
+                  const head = (s: unknown) => String(s).toLowerCase().replace(/[¿?¡!,.]/g, '').split(/\s+/).slice(0, 3).join(' ')
+                  return arr.findIndex((o) => head(o.q) === head(q.q)) === i
+                })
                 .slice(0, 9)
                 .map((q) => ({ q: clip(q.q, 240), why: clip(q.why, 160), target: clip(q.target, 20) || 'contexto' }))
             : [],
@@ -240,7 +277,7 @@ export async function POST(req: NextRequest) {
           const response = await callLLM([{ role: 'user', content: buildThreeDRecapPrompt(mode, transcript || '', salesCtx) }], { json: true, maxTokens: 1500, temperature: 0.3 })
           const p = safeJsonParse<Record<string, unknown>>(response) || {}
           const sol = (p.solution && typeof p.solution === 'object' ? p.solution : {}) as Record<string, unknown>
-          const threeD = normalizeThreeD(p.threeD)
+          const threeD = groundThreeD(normalizeThreeD(p.threeD), String(transcript))
           const ready = threeD.dolor.level >= 2 && threeD.dinero.level >= 2 && threeD.deseo.level >= 2
           const rawVerdict = String(p.verdict || '').toUpperCase()
           return NextResponse.json({
@@ -253,7 +290,7 @@ export async function POST(req: NextRequest) {
               situationA: clip(p.situationA, 300),
               situationB: clip(p.situationB, 300),
               solution: { id: clip(sol.id, 60), why: clip(sol.why, 400), angle: clip(sol.angle, 500) },
-              vocabulary: strList(p.vocabulary, 10, 80),
+              vocabulary: clientPhrases(strList(p.vocabulary, 16, 120), String(transcript || ''), 10),
               decisores: clip(p.decisores, 300),
               objections: strList(p.objections, 5, 200),
               nextStep: clip(p.nextStep, 300),

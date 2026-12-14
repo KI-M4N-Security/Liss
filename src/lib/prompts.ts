@@ -3,7 +3,7 @@
 // The original investor builders are kept at the bottom for back-compat (hidden mode / prep page).
 
 import type { MeetingMode } from './modes'
-import { methodRulesText, phasesText, THREE_D } from './salesMethod'
+import { askedQuestions, methodRulesText, phasesText, THREE_D } from './salesMethod'
 
 const LANG_RULE =
   'Responde en el idioma de la conversación. Por defecto español de España. ' +
@@ -34,7 +34,9 @@ export function buildCoachPrompt(
   ctx: SalesContext,
   opts: { franTalkPct: number | null; minutes: number }
 ): string {
-  const objectives = mode.objectives.map((o) => `"${o.id}" (${o.label}: ${o.hint})`).join('; ')
+  const checklist = mode.objectives.map((o) => `- ${o.id}: ${o.hint}`).join('\n')
+  const checksShape = mode.objectives.map((o) => `"${o.id}": ""`).join(', ')
+  const asked = askedQuestions(transcript)
   const isProposal = mode.id === 'cierre'
   const talkLine =
     opts.franTalkPct === null
@@ -56,10 +58,17 @@ ${contextBlock(ctx)}
 
 ${talkLine}
 
+CHECKLIST de la llamada. Para cada punto, en "checks" pon una cita LITERAL corta de la conversación que demuestre
+que ya ha pasado; si no ha pasado, deja "". Sin cita, no cuenta:
+${checklist}
+${asked.length ? `\nFran YA ha preguntado esto (no lo repitas ni lo reformules):\n${asked.map((q) => `- ${q}`).join('\n')}\n` : ''}
+Preguntas con clase: cortas, una idea, sobre SU negocio y con SUS palabras. Nunca preguntes cuánto gana o factura:
+pregunta por lo que le cuesta el problema, lo que ya invierte o qué pasaría si sigue igual.
+
 Lee la conversación y devuelve SOLO este JSON (sin texto fuera):
 {
   "phase": "f1" | "f2" | "f3" | "f4",
-  "covered": [ids cubiertos de: ${objectives}],
+  "checks": {${checksShape}},
   "threeD": {
     "dolor": {"level": 0-3, "evidence": "cita literal corta del cliente o ''", "missing": "qué falta para confirmarlo o ''"},
     "dinero": {"level": 0-3, "evidence": "...", "missing": "..."},
@@ -101,13 +110,15 @@ ${contextBlock(ctx)}
 Quiero preguntas que impacten: cortas, precisas, que demuestren que Fran ha hecho los deberes y que hagan al cliente
 pensar "nunca me lo había planteado así". Que destapen el dolor real, lo cuantifiquen, y pinten su mañana.
 Nada genérico: cada pregunta debe usar algo concreto de su negocio o sector.
+NO inventes datos que no estén en la ficha (redes, plataformas, comisiones, cifras): si algo no lo sabes, conviértelo en pregunta
+o márcalo "por confirmar". Varía las preguntas: no empieces dos igual.
 
 Devuelve SOLO este JSON:
 {
   "fitSolutionId": "id del catálogo que más probablemente encaja",
   "fitWhy": "por qué, en una frase",
   "hypothesis": {"dolor": "hipótesis del dolor", "dinero": "hipótesis de capacidad/gasto actual", "deseo": "hipótesis de lo que quiere"},
-  "opener": "frase de apertura de 10-15 segundos: conexión + marco de la llamada",
+  "hook": "UNA frase de conexión personal y sincera sobre su negocio o su día (sin halagos vacíos, sin vender)",
   "questions": [{"q": "pregunta", "why": "qué destapa", "target": "contexto|dolor|dinero|deseo|decisor|urgencia"}] (7 preguntas, en el orden del método),
   "reinforce": ["punto de valor a reforzar cuando surja la ocasión"] (3),
   "avoid": ["qué NO decir con este cliente"] (3),

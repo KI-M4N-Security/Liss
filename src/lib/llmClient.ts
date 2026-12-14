@@ -14,9 +14,16 @@ export interface LLMSettings {
 
 export const LLM_STORAGE_KEY = 'liss-llm-config'
 
+// Build-time default (NEXT_PUBLIC_LLM_PROVIDER=ollama makes the local model the out-of-the-box choice).
+const DEFAULT_PROVIDER: ProviderId = process.env.NEXT_PUBLIC_LLM_PROVIDER === 'ollama' ? 'ollama' : 'openrouter'
+
+export function defaultModelFor(provider: ProviderId): string {
+  return provider === 'ollama' ? 'nemotron-3-nano:4b' : 'openrouter/free'
+}
+
 export const DEFAULT_LLM_SETTINGS: LLMSettings = {
-  provider: 'openrouter',
-  model: 'openrouter/free',
+  provider: DEFAULT_PROVIDER,
+  model: defaultModelFor(DEFAULT_PROVIDER),
   apiKey: '',
 }
 
@@ -26,9 +33,11 @@ export function loadLLMSettings(): LLMSettings {
     const raw = localStorage.getItem(LLM_STORAGE_KEY)
     if (!raw) return DEFAULT_LLM_SETTINGS
     const parsed = JSON.parse(raw) as Partial<LLMSettings>
+    const provider: ProviderId =
+      parsed.provider === 'ollama' || parsed.provider === 'openrouter' ? parsed.provider : DEFAULT_PROVIDER
     return {
-      provider: parsed.provider === 'ollama' ? 'ollama' : 'openrouter',
-      model: parsed.model || DEFAULT_LLM_SETTINGS.model,
+      provider,
+      model: parsed.model || defaultModelFor(provider),
       apiKey: parsed.apiKey || '',
     }
   } catch {

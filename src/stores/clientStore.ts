@@ -1,3 +1,4 @@
+import { phraseKey } from '@/lib/salesMethod'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ThreeD, ThreeDKey } from '@/lib/salesMethod'
@@ -123,7 +124,7 @@ export const useClientStore = create<ClientState>()(
             if (c.id !== id) return c
             const seen = new Set<string>()
             const merged = [...terms, ...c.vocabulary].filter((t) => {
-              const k = t.trim().toLowerCase()
+              const k = phraseKey(t)
               if (!k || seen.has(k)) return false
               seen.add(k)
               return true

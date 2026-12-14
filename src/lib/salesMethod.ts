@@ -194,3 +194,212 @@ export function phasesText(phaseIds?: CallPhaseId[]): string {
     .map((p) => `- ${p.id.toUpperCase()} ${p.title} (Fran habla ~${p.franTalkTarget}%): ${p.goal}${p.gate ? ` Puerta: ${p.gate}.` : ''}`)
     .join('\n')
 }
+
+// ---------------------------------------------------------------------------
+// Live-coach guardrails (keep a small local model on the method)
+// ---------------------------------------------------------------------------
+
+/** What to do to win each "sí" gate, in Fran's own words from the method. */
+export const GATE_MOVES: Record<string, string> = {
+  marco: 'Pon el marco: primero preguntas, al final cómo trabajas. «¿Te parece bien?»',
+  confirma_dolor: 'Recapitula su dolor con sus palabras y pide el «sí, es correcto».',
+  prioridad: 'Recapitula lo que quiere conseguir y pide una prioridad del 1 al 10.',
+  siguiente: 'Agenda la reunión de propuesta: fecha concreta y con todos los que deciden.',
+  recap_gap: 'Recapitula de dónde está a dónde quiere ir, con sus palabras, y pide permiso para enseñarle la solución.',
+  cierre: 'Di el precio y calla. Si duda: «¿Es el dinero o hay algo más que te frena?»',
+}
+
+/** Questions Fran has already asked (lines "Fran: …?"), newest last. */
+export function askedQuestions(transcript: string, max = 10): string[] {
+  const out: string[] = []
+  for (const line of transcript.split('\n')) {
+    const m = line.match(/^\s*Fran:\s*(.+)$/i)
+    if (!m) continue
+    for (const q of m[1].match(/[¿]?[^.?!¿]*\?/g) || []) {
+      const t = q.trim()
+      if (t.length > 6) out.push(t)
+    }
+  }
+  return out.slice(-max)
+}
+
+function words(s: string): Set<string> {
+  return new Set(
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9ñ ]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2),
+  )
+}
+
+/** True when a suggested question is basically one Fran already asked. */
+export function isRepeatQuestion(q: string, asked: string[]): boolean {
+  const a = words(q)
+  if (!a.size) return false
+  return asked.some((prev) => {
+    const b = words(prev)
+    let common = 0
+    a.forEach((w) => { if (b.has(w)) common++ })
+    return common / Math.min(a.size, b.size || 1) >= 0.6
+  })
+}
+
+/** A quote counts only if it really is in the conversation (most of its words appear there). */
+export function quoteInTranscript(quote: unknown, transcript: string): boolean {
+  if (typeof quote !== 'string') return false
+  const q = words(quote)
+  if (q.size < 2) return false
+  const t = words(transcript)
+  let hit = 0
+  q.forEach((w) => { if (t.has(w)) hit++ })
+  return hit / q.size >= 0.7
+}
+
+/** Small models sometimes echo the instruction instead of answering: drop those. */
+export function isEchoedInstruction(text: string): boolean {
+  return /o ''|aviso urgente si|máx \d+ palabras|en imperativo|cita breve/i.test(text)
+}
+
+/** What the client said (lines "Cliente: …"); the whole text when there are no speaker labels. */
+export function clientText(transcript: string): string {
+  const lines = transcript.split('\n').filter((l) => /^\s*Cliente\s*:/i.test(l))
+  return lines.length ? lines.map((l) => l.replace(/^\s*Cliente\s*:\s*/i, '')).join('\n') : transcript
+}
+
+const MONEY = /(\d+[.,]?\d*\s*(€|euros?|eur)|euros|presupuesto|al mes|invertir|pagar(?:lo|íamos)?|pagamos|ticket|factur)/i
+
+const D_SIGNALS: Record<ThreeDKey, RegExp> = {
+  dinero: MONEY,
+  deseo: /\b(quiero|quisiera|me gustar[ií]a|ojal[aá]|tranquil|so[nñ]ar|prioridad)\b|^\W*(un |una )?(siete|ocho|nueve|diez|[7-9]|10)\b/i,
+  dolor: /\b(pierdo|perdemos|se nos escapa|se escapan|no puedo|no podemos|no llego|no damos abasto|(?<!sin )problema|me cuesta|nos cuesta|no la toca nadie|no funciona)\b/i,
+}
+
+/** The client's own sentence that carries this D, newest first. */
+function literalFor(key: ThreeDKey, transcript: string): string {
+  const sentences = clientText(transcript).split(/(?<=[.!?…;])\s+|\n/).reverse()
+  return (sentences.find((s) => D_SIGNALS[key].test(s)) || '').trim().slice(0, 160)
+}
+
+function moneyQuote(transcript: string): string {
+  return literalFor('dinero', transcript)
+}
+
+/**
+ * A D is only "claro"/"confirmado" with evidence the CLIENT really said. Dinero prefers the
+ * client's own money sentence when the model quoted something unrelated.
+ */
+export function groundThreeD(t: ThreeD, transcript: string): ThreeD {
+  const said = clientText(transcript)
+  const out = { ...t }
+  const money = moneyQuote(transcript)
+  if (money && !MONEY.test(out.dinero.evidence)) {
+    out.dinero = { ...out.dinero, evidence: money, level: Math.max(out.dinero.level, 1) as DLevel }
+  }
+  for (const k of Object.keys(out) as ThreeDKey[]) {
+    const d = out[k]
+    if (d.level >= 2 && !quoteInTranscript(d.evidence, said)) {
+      // the model paraphrased: keep the level only if the client really said something that carries this D
+      const literal = literalFor(k, transcript)
+      out[k] = literal
+        ? { ...d, evidence: literal }
+        : { ...d, level: 1, missing: d.missing || 'Confirmarlo con sus palabras' }
+    }
+  }
+  return out
+}
+
+/** Fran's F1 frame, word for word from the method. Appended to the prep opener. */
+export const FRAME_LINE =
+  'Si te parece, hacemos así: son unos 45 minutos; primero te hago unas preguntas para entender bien cómo os va y, al final, si tiene sentido, te cuento cómo trabajo. ¿Te parece bien?'
+
+/** Moves that belong to the end of the call (booking, price, closing). */
+export const LATE_MOVE = /agend|propuesta|precio|cierra|cerrar|firma|presupuesto|factura|contrato/i
+
+// ---------------------------------------------------------------------------
+// The "síes" are detected from the conversation itself, not left to the model:
+// Fran sets the frame / recaps / asks priority / proposes a date, and the client says yes.
+// ---------------------------------------------------------------------------
+interface Turn { who: 'fran' | 'cliente'; text: string }
+
+function turns(transcript: string): Turn[] {
+  const out: Turn[] = []
+  for (const line of transcript.split('\n')) {
+    const m = line.match(/^\s*(Fran|Cliente)\s*:\s*(.+)$/i)
+    if (m) out.push({ who: m[1].toLowerCase() === 'fran' ? 'fran' : 'cliente', text: m[2] })
+  }
+  return out
+}
+
+// JS \b ignores accented letters ("Sí," would never match), so end words with an explicit lookahead.
+const END = '(?![a-zà-ÿñ])'
+const YES = new RegExp(`^[^a-zà-ÿñ]*(s[ií]|claro|exacto|correcto|eso es|tal cual|perfecto|vale|de acuerdo|totalmente|as[ií] es|venga|adelante|me parece bien|por supuesto)${END}`, 'i')
+const PRIORITY_NUM = /\b(10|[1-9]|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/i
+const DATE = /\b(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|ma[nñ]ana|pasado ma[nñ]ana|semana que viene|pr[oó]xima semana|el d[ií]a \d+|a las \d+)/i
+
+/** Fran's line followed by the client's answer. */
+function exchanges(t: Turn[]): { fran: string; reply: string }[] {
+  const out: { fran: string; reply: string }[] = []
+  for (let i = 0; i < t.length - 1; i++) {
+    if (t[i].who === 'fran' && t[i + 1].who === 'cliente') out.push({ fran: t[i].text, reply: t[i + 1].text })
+  }
+  return out
+}
+
+export function detectGates(transcript: string): Set<string> {
+  const ex = exchanges(turns(transcript))
+  const all = transcript
+  const got = new Set<string>()
+  for (const { fran, reply } of ex) {
+    const yes = YES.test(reply)
+    if (yes && /te parece( bien)?|durar[aá]|minutos|primero te (hago|pregunto)/i.test(fran)) got.add('marco')
+    if (yes && /(entonces|si te (he )?entend|resumiendo|o sea|me dices que|lo que me cuentas|a ver si lo tengo)|(¿(es as[ií]|correcto|verdad|me equivoco)\?)/i.test(fran)) {
+      got.add('confirma_dolor')
+      got.add('recap_gap')
+    }
+    if (/prioridad|del 1 al 10|del uno al diez|de 1 a 10/i.test(fran) && PRIORITY_NUM.test(reply)) got.add('prioridad')
+    if (/(reuni[oó]n|vernos|propuesta|quedamos|agenda)/i.test(fran) && (DATE.test(reply) || (yes && DATE.test(fran)))) got.add('siguiente')
+    if (/precio|euros|€|al mes|cuota/i.test(fran) && new RegExp(`^[^a-zà-ÿñ]*(s[ií]|adelante|vamos|hag[aá]moslo|me lo quedo|trato|cerrado|perfecto)${END}`, 'i').test(reply)) got.add('cierre')
+  }
+  if (/presupuesto|invertir|rango de precio|cu[aá]nto.{0,30}(dedicar|gastar|pagar)/i.test(all)) got.add('presupuesto')
+  if (/\b(soci[oa]s?|mi (marido|mujer|pareja|hermano|hermana|padre|madre)|decid(o|imos|e)|la decisi[oó]n|consultarlo)\b/i.test(all)) got.add('decisor')
+  return got
+}
+
+/** Checkpoints whose evidence must come from detectGates, never from the model. */
+export const DETERMINISTIC_GATES = new Set(['marco', 'confirma_dolor', 'prioridad', 'siguiente', 'presupuesto', 'decisor', 'recap_gap', 'cierre'])
+
+/** Same phrase regardless of case, accents and punctuation ("Un nueve." == "un nueve"). */
+export function phraseKey(s: string): string {
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The client's own expressions only: drops Fran's lines, questions, bare yes/no and fragments,
+ * keeps phrases that really appear in what the client said.
+ */
+export function clientPhrases(list: string[], transcript: string, max = 10): string[] {
+  const said = phraseKey(clientText(transcript))
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of list) {
+    const t = raw.trim().replace(/^["'«“]+|["'»”]+$/g, '').replace(/[.,;:]+$/, '')
+    const k = phraseKey(t)
+    const n = k.split(' ').length
+    if (!k || seen.has(k) || t.includes('?') || n < 2 || n > 12) continue
+    if (/^(si|no|vale|claro|exacto|perfecto|es asi|si es correcto)( .{0,12})?$/.test(k)) continue
+    if (!said.includes(k)) continue
+    seen.add(k)
+    out.push(t)
+    if (out.length >= max) break
+  }
+  return out
+}
+
+/** The question sentence(s) inside a longer client line. */
+export function questionSentences(text: string): string {
+  const qs = text.match(/[¿]?[^.?!¿]*\?/g)?.map((q) => q.trim()).filter((q) => q.length > 3)
+  return qs && qs.length ? qs.join(' ') : text
+}
