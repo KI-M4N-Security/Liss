@@ -108,7 +108,8 @@ const VERDICT_STYLE: Record<string, string> = {
   DESCARTAR: 'bg-red-500/10 text-red-400 border-red-500/20',
 }
 
-function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose }: {
+function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, callId }: {
+  callId?: string
   mode: MeetingMode; transcript: string; timeline?: ConversationEntry[]
   clientId?: string | null; clientName: string; onClose: () => void
 }) {
@@ -190,6 +191,19 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose }:
       setData(json.data || {})
       if ((json.type === 'proposal' || json.type === 'threed') && json.data?.followUpMessage) setFollowUp(json.data.followUpMessage)
       saveToClient(json)
+      if (callId) {
+        // keep the walk-away artifact with the meeting in Historial
+        void getLLMHeaders(user).then((headers) =>
+          fetch(`/api/calls/${callId}`, {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({
+              recap: { type: json.type || mode.recapType, data: json.data || {} },
+              ...(typeof json.data?.summary === 'string' ? { summary: json.data.summary } : {}),
+            }),
+          }).catch(() => {}),
+        )
+      }
     } catch {
       toast.error('No se pudo generar el resultado')
     }
@@ -925,7 +939,7 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
         <AnimatePresence mode="wait">
           {activeTab === 'recap' && (
             <motion.div key="recap" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              <RecapTab mode={meetingMode} transcript={transcript} timeline={conversationTimeline} clientId={clientId} clientName={investorName} onClose={onClose} />
+              <RecapTab mode={meetingMode} transcript={transcript} timeline={conversationTimeline} clientId={clientId} clientName={investorName} onClose={onClose} callId={callId} />
             </motion.div>
           )}
           {activeTab === 'summary' && (

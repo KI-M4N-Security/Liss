@@ -22,6 +22,7 @@ interface CallRow {
 export default function CallsPage() {
   const { user } = useAuth()
   const [calls, setCalls] = useState<CallRow[]>([])
+  const [now] = useState(() => Date.now())
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
   useEffect(() => {
@@ -106,7 +107,11 @@ export default function CallsPage() {
                       call.status === 'live' ? 'bg-gold/10 text-gold' :
                       'bg-muted/10 text-muted-foreground'
                     }`}>
-                      {call.status}
+                      {call.status === 'completed'
+                        ? 'cerrada'
+                        : call.status === 'live' && now - new Date(call.created_at).getTime() > 3 * 3600_000
+                          ? 'sin cerrar'
+                          : call.status === 'live' ? 'en directo' : call.status}
                     </span>
                   </div>
                   {call.summary && (

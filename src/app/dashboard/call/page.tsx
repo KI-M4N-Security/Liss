@@ -359,6 +359,12 @@ export default function CallPage() {
   const lastCoachLenRef = useRef(0)
   const sttFallbackRef = useRef(false)
   const lastSttErrorRef = useRef(0)
+  /** auth headers captured when the call row was opened, for the keepalive close on page exit */
+  const callHeadersRef = useRef<Record<string, string> | null>(null)
+  const phaseRef = useRef(phase)
+  phaseRef.current = phase
+  const startTimeRef = useRef(startTime)
+  startTimeRef.current = startTime
   const selectedClient = clients.find((c) => c.id === clientId)
 
   const speechRec = useSpeechRecognition()
@@ -437,29 +443,7 @@ export default function CallPage() {
       return
     }
 
-    // keep investor_* fields populated for back-compat (recap header, calls table)
-    setInvestorName(name)
-    setInvestorFirm(businessType)
-
     try {
-      const res = await fetch('/api/calls', {
-        method: 'POST',
-        headers: await getRequestHeaders(),
-        body: JSON.stringify({
-          user_id: user.id,
-          investor_name: name,
-          investor_firm: businessType,
-          meeting_type: modeId,
-          business_name: name,
-          business_type: businessType,
-          preview_url: previewUrl,
-        }),
-      })
-      const data = await res.json()
-      if (data.call?.id) {
-        setCallId(data.call.id)
-      }
-
       // Deepgram (Spanish) is the primary STT. The browser recognizer is only a fallback when
       // Deepgram isn't configured, so the transcript never gets the same words twice.
       sttFallbackRef.current = false
@@ -495,6 +479,8 @@ export default function CallPage() {
           }
         },
       )
+      // Only now (mic is live) does the meeting exist: no orphan "live" rows when the mic is blocked.
+      await openCallRecord(name)
       setPhase('live')
       setLive(true)
       setShowAfterCall(false)
@@ -503,9 +489,91 @@ export default function CallPage() {
       clearTranscript()
       setError('')
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error')
+      const msg = err instanceof Error ? err.message : String(err)
+      setError(
+        /microphone|NotAllowed|Permission|denied|NotFound/i.test(msg)
+          ? 'No hay acceso al micrófono. Permítelo en el navegador, o usa el modo manual y escribe lo que dice el cliente.'
+          : msg,
+      )
     }
   }
+
+  /** Creates the call row (live meeting or typed one) and remembers how to close it. */
+  async function openCallRecord(name: string) {
+    if (!user) return
+    // keep investor_* fields populated for back-compat (recap header, calls table)
+    setInvestorName(name)
+    setInvestorFirm(businessType)
+    try {
+      const headers = await getRequestHeaders()
+      const res = await fetch('/api/calls', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          user_id: user.id,
+          investor_name: name,
+          investor_firm: businessType,
+          meeting_type: modeId,
+          business_name: name,
+          business_type: businessType,
+          preview_url: previewUrl,
+        }),
+      })
+      const data = await res.json()
+      if (data.call?.id) {
+        setCallId(data.call.id)
+        callHeadersRef.current = headers
+      }
+    } catch {
+      toast.error('No se pudo guardar la reunión en el historial')
+    }
+  }
+
+  async function startManual() {
+    clearTranscript()
+    setShowAfterCall(false)
+    setCallDuration(null)
+    setStartTime(nowMs())
+    setPhase('manual')
+    setError('')
+    await openCallRecord(businessName.trim() || selectedClient?.name || 'Reunión')
+  }
+
+  /** What gets stored: who said what when we know it, else the raw transcript. */
+  function savedTranscript(): string {
+    const s = useCallStore.getState()
+    if (s.conversationTimeline.length) {
+      return s.conversationTimeline
+        .map((e) => `${e.speaker === 'founder' ? 'Fran' : 'Cliente'}: ${e.text}`)
+        .join('\n')
+    }
+    return s.transcript
+  }
+
+  // Leaving the page mid-meeting closes the row instead of leaving it "live" forever.
+  useEffect(() => {
+    function closeOnExit() {
+      const id = useCallStore.getState().callId
+      if (!id || phaseRef.current === 'idle' || !callHeadersRef.current) return
+      const started = startTimeRef.current
+      void fetch(`/api/calls/${id}`, {
+        method: 'PATCH',
+        headers: callHeadersRef.current,
+        keepalive: true,
+        body: JSON.stringify({
+          status: 'completed',
+          transcript: savedTranscript().slice(-60000),
+          duration_seconds: started ? Math.floor((nowMs() - started) / 1000) : undefined,
+        }),
+      }).catch(() => {})
+      callHeadersRef.current = null
+    }
+    window.addEventListener('pagehide', closeOnExit)
+    return () => {
+      window.removeEventListener('pagehide', closeOnExit)
+      closeOnExit()
+    }
+  }, [])
 
   function handleTabTranscribed(text: string) {
     addInvestorTranscript(text)
@@ -531,13 +599,15 @@ export default function CallPage() {
           headers: await getRequestHeaders(),
           body: JSON.stringify({
             status: 'completed',
-            transcript,
-            duration_seconds: duration,
+            transcript: savedTranscript(),
+            duration_seconds: duration ?? undefined,
+            objectives: useCallStore.getState().coveredObjectives,
           }),
         })
+        callHeadersRef.current = null
 
       } catch {
-        toast.error('Call data may not have saved fully')
+        toast.error('La reunión no se guardó completa en el historial')
       }
     }
 
@@ -1031,7 +1101,7 @@ export default function CallPage() {
           previewUrl={previewUrl}
           onPreviewUrl={setPreviewUrl}
           onStart={() => { setStartTime(null); void startLive() }}
-          onManual={() => { clearTranscript(); setStartTime(nowMs()); setPhase('manual') }}
+          onManual={() => { void startManual() }}
           clients={clients}
           clientId={clientId}
           onClient={handleSelectClient}

@@ -8,14 +8,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     const body = await req.json()
 
+    // Partial update: only the fields sent are written (saving a recap must not wipe the transcript).
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+    if (body.status === 'live' || body.status === 'completed') patch.status = body.status
+    if (typeof body.transcript === 'string') patch.transcript = body.transcript
+    if (typeof body.duration_seconds === 'number') patch.duration_seconds = body.duration_seconds
+    if (typeof body.summary === 'string') patch.summary = body.summary
+    if (Array.isArray(body.objectives)) patch.objectives = body.objectives
+    if (body.recap && typeof body.recap === 'object') patch.recap = body.recap
+
     const { data, error } = await supabase
       .from('calls')
-      .update({
-        status: body.status || 'completed',
-        transcript: body.transcript || null,
-        duration_seconds: body.duration_seconds || null,
-        updated_at: new Date().toISOString(),
-      })
+      .update(patch)
       .eq('id', id)
       .select()
       .single()
