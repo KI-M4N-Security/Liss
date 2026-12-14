@@ -32,6 +32,7 @@ interface AfterCallPanelProps {
   investorFirm: string
   durationSeconds: number | null
   conversationTimeline?: ConversationEntry[]
+  mode?: string
   onClose: () => void
 }
 

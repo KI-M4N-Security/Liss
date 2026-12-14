@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Mic, Square, Sparkles, AlertTriangle, Copy, Check,
+  Square, Sparkles, AlertTriangle, Copy, Check,
   MessageSquare, FileText, Send, User, Monitor,
   Radio, RadioTower, X, Trash2, Bookmark
 } from 'lucide-react'
@@ -14,6 +14,9 @@ import { useDualAudioCapture } from '@/hooks/useDualAudioCapture'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
 import { AfterCallPanel } from '@/components/call/AfterCallPanel'
+import { ModeSelector, ObjectiveTracker, NextMoveCard } from '@/components/call/SalesCopilot'
+import { getMode, categoryLabel, type MeetingMode } from '@/lib/modes'
+import { loadBusinessProfile, encodeBusinessHeader } from '@/lib/businessProfile'
 import type { CallQuestion, QuestionCategory } from '@/types'
 import { toast } from 'sonner'
 
@@ -27,28 +30,44 @@ function nowMs() {
   return new Date().getTime()
 }
 
+// Cheap client-side gate before we spend an LLM call on detection.
+// English question words OR Spanish question words OR objection/buying-signal cues.
+const EN_QWORDS = ['what', 'why', 'how', 'where', 'when', 'who', 'tell', 'describe', 'explain', 'walk', 'share', 'give', 'talk']
+const ES_QWORDS = ['qué', 'que', 'cómo', 'como', 'cuánto', 'cuanto', 'cuándo', 'cuando', 'dónde', 'donde', 'por qué', 'porqué', 'quién', 'quien', 'cuál', 'cual', 'cuáles']
+const ES_CUES = [
+  'caro', 'precio', 'cuesta', 'coste', 'barato', 'gratis', 'presupuesto',
+  'pensar', 'pienso', 'piénsalo', 'tiempo', 'no sé', 'no se', 'ya tengo', 'ya tenemos',
+  'mantener', 'mantiene', 'manten', 'necesito', 'necesidad', 'necesitamos', 'duda', 'dudas',
+  'pero', 'problema', 'socio', 'hablarlo', 'empezar', 'empezamos', 'me gusta', 'interesa',
+  'contratar', 'firmar', 'pago', 'pagar', 'pagamos', 'cuándo podríamos', 'y si no',
+]
+
+function shouldConsider(text: string, isSales: boolean): boolean {
+  const lower = text.toLowerCase().trim()
+  if (!lower) return false
+  if (lower.includes('?')) return true
+  const padded = ` ${lower} `
+  const words = isSales ? [...ES_QWORDS, ...EN_QWORDS, ...ES_CUES] : EN_QWORDS
+  return words.some((w) => padded.includes(` ${w} `) || padded.includes(` ${w}`))
+}
+
 function safeAnswer(value: unknown): string {
   if (typeof value === 'string') return value
   if (value === null || value === undefined) return ''
   return String(value)
 }
 
-function QuestionCard({ question, onDelete, onAddToBank }: { question: CallQuestion; onDelete?: (id: string) => void; onAddToBank?: (q: CallQuestion) => void }) {
+const ITEM_LABELS: Record<string, string> = {
+  question: 'Pregunta detectada',
+  objection: 'Objeción detectada',
+  signal: 'Señal de compra',
+}
+
+function QuestionCard({ question, mode, onDelete, onAddToBank }: { question: CallQuestion; mode: MeetingMode; onDelete?: (id: string) => void; onAddToBank?: (q: CallQuestion) => void }) {
   const [copiedShort, setCopiedShort] = useState(false)
   const [copiedStrong, setCopiedStrong] = useState(false)
 
-  const categoryLabels: Record<string, string> = {
-    defensibility: 'Defensibility',
-    traction: 'Traction',
-    team: 'Team',
-    market: 'Market',
-    product: 'Product',
-    financials: 'Financials',
-    competition: 'Competition',
-    business_model: 'Business Model',
-    fundraising: 'Fundraising',
-    other: 'Other',
-  }
+  const headerLabel = ITEM_LABELS[question.itemType || 'question'] || ITEM_LABELS.question
 
   const riskStyles: Record<string, string> = {
     low: 'bg-green-500/10 text-green-400 border-green-500/20',
@@ -65,15 +84,15 @@ function QuestionCard({ question, onDelete, onAddToBank }: { question: CallQuest
       <div className="p-5">
         <div className="flex items-start justify-between mb-3">
           <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-gold animate-pulse" />
-            <span className="text-xs font-medium text-gold uppercase tracking-wider">
-              Question Detected
+            <div className={`w-2 h-2 rounded-full animate-pulse ${question.itemType === 'objection' ? 'bg-destructive' : question.itemType === 'signal' ? 'bg-green-400' : 'bg-gold'}`} />
+            <span className={`text-xs font-medium uppercase tracking-wider ${question.itemType === 'objection' ? 'text-destructive' : question.itemType === 'signal' ? 'text-green-400' : 'text-gold'}`}>
+              {headerLabel}
             </span>
           </div>
           <div className="flex items-center gap-1">
             {question.category && (
               <span className="text-xs px-2 py-1 rounded-full bg-gold/10 text-gold font-medium">
-                {categoryLabels[question.category] || question.category}
+                {categoryLabel(mode, question.category)}
               </span>
             )}
             <button
@@ -308,19 +327,20 @@ export default function CallPage() {
   const { user, session } = useAuth()
   const {
     questions, transcript, investorTranscript, conversationTimeline, callId, investorName, investorFirm,
+    mode: modeId, businessName, businessType, previewUrl, coveredObjectives, nextMove,
     addQuestion, removeQuestion, clearQuestions, addTranscript, addInvestorTranscript, addConversationEntry, clearTranscript, setLive,
     setCallId, setInvestorName, setInvestorFirm, reset,
+    setMode, setBusinessName, setBusinessType, setPreviewUrl, setCoveredObjectives, setNextMove,
   } = useCallStore()
-  const [mode, setMode] = useState<'idle' | 'live' | 'manual'>('idle')
+  const mode: MeetingMode = getMode(modeId)
+  const isSales = mode.recapType !== 'investor'
+  const [phase, setPhase] = useState<'idle' | 'live' | 'manual'>('idle')
   const [manualInput, setManualInput] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [error, setError] = useState('')
   const [startTime, setStartTime] = useState<number | null>(null)
   const [callDuration, setCallDuration] = useState<number | null>(null)
   const [showAfterCall, setShowAfterCall] = useState(false)
-  const [showStartForm, setShowStartForm] = useState(false)
-  const [formName, setFormName] = useState('')
-  const [formFirm, setFormFirm] = useState('')
   const [popupQuestion, setPopupQuestion] = useState<CallQuestion | null>(null)
 
   const speechRec = useSpeechRecognition()
@@ -341,6 +361,17 @@ export default function CallPage() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  // While live, keep the objective tracker and next-best-move fresh.
+  useEffect(() => {
+    if (phase !== 'live' || !isSales) return
+    const id = setInterval(() => {
+      void refreshCoverage()
+      void refreshNextMove()
+    }, 25000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, isSales, modeId])
 
   async function getRequestHeaders(): Promise<Record<string, string>> {
     const saved = localStorage.getItem('liss-llm-config')
@@ -363,19 +394,25 @@ export default function CallPage() {
         : {}),
     }
     if (apiKey) headers['x-api-key'] = apiKey
+    const biz = encodeBusinessHeader(loadBusinessProfile())
+    if (biz) headers['x-business'] = biz
     return headers
   }
 
-  async function startLive(name = investorName, firm = investorFirm) {
+  async function startLive(name = businessName) {
     if (!user) {
-      setError('You must be signed in to start a call')
+      setError('Tienes que iniciar sesión para empezar una reunión')
       return
     }
 
-    if (!name) {
-      setShowStartForm(true)
+    if (!name.trim()) {
+      setError('Indica el nombre del negocio o cliente')
       return
     }
+
+    // keep investor_* fields populated for back-compat (recap header, calls table)
+    setInvestorName(name)
+    setInvestorFirm(businessType)
 
     try {
       const res = await fetch('/api/calls', {
@@ -384,7 +421,11 @@ export default function CallPage() {
         body: JSON.stringify({
           user_id: user.id,
           investor_name: name,
-          investor_firm: firm,
+          investor_firm: businessType,
+          meeting_type: modeId,
+          business_name: name,
+          business_type: businessType,
+          preview_url: previewUrl,
         }),
       })
       const data = await res.json()
@@ -407,7 +448,7 @@ export default function CallPage() {
           toast.error(error)
         },
       )
-      setMode('live')
+      setPhase('live')
       setLive(true)
       setShowAfterCall(false)
       setCallDuration(null)
@@ -454,17 +495,53 @@ export default function CallPage() {
     }
 
     setCallDuration(duration)
-    setMode('idle')
+    setPhase('idle')
     setLive(false)
     setShowAfterCall(true)
   }
 
+  function conversationText(): string {
+    const tl = useCallStore.getState().conversationTimeline
+    if (tl.length) return tl.map((e) => `${e.speaker === 'founder' ? 'Fran' : 'Cliente'}: ${e.text}`).join('\n')
+    return useCallStore.getState().transcript
+  }
+
+  async function refreshCoverage() {
+    if (!isSales) return
+    const text = conversationText()
+    if (!text.trim()) return
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: await getRequestHeaders(),
+        body: JSON.stringify({ action: 'coverage', mode: modeId, transcript: text }),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      if (Array.isArray(data.covered)) setCoveredObjectives(data.covered)
+    } catch {}
+  }
+
+  async function refreshNextMove() {
+    if (!isSales) return
+    const text = conversationText()
+    if (!text.trim()) return
+    const covered = useCallStore.getState().coveredObjectives
+    const pending = mode.objectives.filter((o) => !covered.includes(o.id)).map((o) => o.label)
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: await getRequestHeaders(),
+        body: JSON.stringify({ action: 'next_move', mode: modeId, transcript: text, pending }),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      if (data.move) setNextMove(data.move)
+    } catch {}
+  }
+
   async function detectQuestion(text: string) {
-    const qwords = ['what', 'why', 'how', 'where', 'when', 'who', 'tell', 'describe', 'explain', 'walk', 'share', 'give', 'talk']
-    const lower = text.toLowerCase()
-    const hasQuestionMark = text.includes('?')
-    const hasQuestionWord = qwords.some(w => lower.startsWith(w) || lower.includes(` ${w} `))
-    if (!hasQuestionMark && !hasQuestionWord) return
+    if (!shouldConsider(text, isSales)) return
 
     setIsProcessing(true)
     const currentCallId = useCallStore.getState().callId
@@ -472,7 +549,7 @@ export default function CallPage() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: await getRequestHeaders(),
-        body: JSON.stringify({ action: 'detect', text }),
+        body: JSON.stringify({ action: 'detect', text, mode: modeId }),
       })
 
       if (!res.ok) {
@@ -482,7 +559,7 @@ export default function CallPage() {
       }
       const data = await res.json()
 
-      if (data.question) {
+      if (data.detected || data.question) {
         let preparedAnswer: Record<string, unknown> | null = null
         try {
           const session = await supabase.auth.getSession()
@@ -513,6 +590,8 @@ export default function CallPage() {
             action: 'answer',
             question: data.text,
             category: data.category,
+            itemType: data.type,
+            mode: modeId,
           }),
         })
 
@@ -522,7 +601,8 @@ export default function CallPage() {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
           question_text: data.text,
-          category: data.category || 'other',
+          category: data.category || 'otro',
+          itemType: data.type || 'question',
           detected_at: new Date().toISOString(),
           suggested_answer: (preparedAnswer?.short_answer as string) || answerData.shortAnswer || '',
           strongAnswer: (preparedAnswer?.strong_answer as string) || answerData.strongAnswer || '',
@@ -538,6 +618,8 @@ export default function CallPage() {
 
         addQuestion(question)
         setPopupQuestion(question)
+        void refreshCoverage()
+        void refreshNextMove()
 
         if (currentCallId) {
           try {
@@ -597,7 +679,7 @@ export default function CallPage() {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
           question_text: manualInput,
-          category: (preparedAnswer.category as QuestionCategory) || 'other',
+          category: (preparedAnswer.category as QuestionCategory) || 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: (preparedAnswer.short_answer as string) || '',
           strongAnswer: (preparedAnswer.strong_answer as string) || '',
@@ -610,7 +692,7 @@ export default function CallPage() {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: await getRequestHeaders(),
-          body: JSON.stringify({ action: 'answer', question: manualInput, category: 'other' }),
+          body: JSON.stringify({ action: 'answer', question: manualInput, category: 'otro', mode: modeId }),
         })
 
         if (!res.ok) {
@@ -625,7 +707,7 @@ export default function CallPage() {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
           question_text: manualInput,
-          category: 'other',
+          category: 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: data.shortAnswer || '',
           strongAnswer: data.strongAnswer || '',
@@ -708,7 +790,7 @@ export default function CallPage() {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
           question_text: searchText,
-          category: (preparedAnswer.category as QuestionCategory) || 'other',
+          category: (preparedAnswer.category as QuestionCategory) || 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: (preparedAnswer.short_answer as string) || '',
           strongAnswer: (preparedAnswer.strong_answer as string) || '',
@@ -721,7 +803,7 @@ export default function CallPage() {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: await getRequestHeaders(),
-          body: JSON.stringify({ action: 'answer', question: searchText, category: 'other' }),
+          body: JSON.stringify({ action: 'answer', question: searchText, category: 'otro', mode: modeId }),
         })
 
         if (!res.ok) {
@@ -735,7 +817,7 @@ export default function CallPage() {
           id: crypto.randomUUID(),
           call_id: currentCallId || '',
           question_text: searchText,
-          category: 'other',
+          category: 'otro',
           detected_at: new Date().toISOString(),
           suggested_answer: data.shortAnswer || '',
           strongAnswer: data.strongAnswer || '',
@@ -802,21 +884,13 @@ export default function CallPage() {
     }
   }
 
-  function handleStartFormSubmit() {
-    setInvestorName(formName)
-    setInvestorFirm(formFirm)
-    setShowStartForm(false)
-    setStartTime(null)
-    void startLive(formName, formFirm)
-  }
-
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Live Call</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Reunión en directo</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Liss listens and gives you investor-ready answers in real time
+            Liss te escucha y te da la respuesta o la réplica en tiempo real
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -824,37 +898,19 @@ export default function CallPage() {
             <button
               onClick={clearQuestions}
               className="text-xs text-muted-foreground/50 hover:text-destructive transition flex items-center gap-1.5"
-              title="Clear all questions"
+              title="Vaciar"
             >
               <Trash2 className="w-3 h-3" />
-              Clear ({questions.length})
+              Vaciar ({questions.length})
             </button>
           )}
-          {mode === 'idle' && !showAfterCall && (
-            <>
-              <button
-                onClick={() => setMode('manual')}
-                className="glass-card text-sm px-4 py-2.5 rounded-xl hover:bg-white/[0.04] transition flex items-center gap-2"
-              >
-                <MessageSquare className="w-4 h-4" />
-                Manual Mode
-              </button>
-              <button
-                onClick={() => void startLive()}
-                className="gold-gradient text-primary-foreground font-semibold px-5 py-2.5 rounded-xl hover:opacity-90 transition flex items-center gap-2 text-sm gold-glow"
-              >
-                <Mic className="w-4 h-4" />
-                Start Live
-              </button>
-            </>
-          )}
-          {mode === 'live' && (
+          {phase === 'live' && (
             <button
               onClick={stopLive}
               className="bg-destructive text-white font-semibold px-5 py-2.5 rounded-xl hover:opacity-90 transition flex items-center gap-2 text-sm"
             >
               <Square className="w-4 h-4" />
-              End Call
+              Terminar
             </button>
           )}
         </div>
@@ -866,53 +922,32 @@ export default function CallPage() {
         </div>
       )}
 
-      {showStartForm && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="glass-card rounded-2xl p-5 border-gold/20"
-        >
-          <h3 className="font-medium mb-3">Who are you meeting with?</h3>
-          <div className="flex items-end gap-3">
-            <div className="flex-1">
-              <label className="text-xs text-muted-foreground mb-1 block">Investor Name</label>
-              <input
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="e.g. Sarah from A16Z"
-                className="w-full bg-white/5 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50"
-              />
-            </div>
-            <div className="flex-1">
-              <label className="text-xs text-muted-foreground mb-1 block">Firm (optional)</label>
-              <input
-                value={formFirm}
-                onChange={(e) => setFormFirm(e.target.value)}
-                placeholder="e.g. A16Z"
-                className="w-full bg-white/5 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50"
-              />
-            </div>
-            <button
-              onClick={handleStartFormSubmit}
-              disabled={!formName.trim()}
-              className="gold-gradient text-primary-foreground font-semibold px-5 py-2.5 rounded-xl hover:opacity-90 transition text-sm disabled:opacity-50"
-            >
-              Start Call
-            </button>
-          </div>
-        </motion.div>
-      )}
-
-      {investorName && mode === 'live' && (
+      {businessName && phase === 'live' && (
         <div className="glass-card rounded-xl px-4 py-2.5 border-gold/10 flex items-center gap-2">
           <User className="w-3.5 h-3.5 text-gold" />
           <span className="text-xs text-muted-foreground">
-            Call with <span className="text-foreground font-medium">{investorName}</span>
-            {investorFirm && <> &middot; {investorFirm}</>}
+            Reunión ({mode.label}) con <span className="text-foreground font-medium">{businessName}</span>
+            {businessType && <> &middot; {businessType}</>}
           </span>
         </div>
       )}
 
+      {phase === 'idle' && !showAfterCall && (
+        <ModeSelector
+          mode={modeId}
+          onModeChange={setMode}
+          businessName={businessName}
+          onBusinessName={setBusinessName}
+          businessType={businessType}
+          onBusinessType={setBusinessType}
+          previewUrl={previewUrl}
+          onPreviewUrl={setPreviewUrl}
+          onStart={() => { setStartTime(null); void startLive() }}
+          onManual={() => setPhase('manual')}
+        />
+      )}
+
+      {!(phase === 'idle' && !showAfterCall) && (
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
           <AnimatePresence mode="popLayout">
@@ -923,12 +958,12 @@ export default function CallPage() {
                 className="glass-card rounded-2xl p-12 text-center"
               >
                 <Sparkles className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                <p className="text-muted-foreground text-sm mb-4">No questions were detected in this call.</p>
+                <p className="text-muted-foreground text-sm mb-4">No se detectó nada en esta reunión.</p>
                 <button
-                  onClick={() => { reset(); setShowAfterCall(false); setCallDuration(null); setMode('idle') }}
+                  onClick={() => { reset(); setShowAfterCall(false); setCallDuration(null); setPhase('idle') }}
                   className="gold-gradient text-primary-foreground font-semibold px-5 py-2.5 rounded-xl text-sm"
                 >
-                  New Call
+                  Nueva reunión
                 </button>
               </motion.div>
             )}
@@ -940,11 +975,9 @@ export default function CallPage() {
               >
                 <Sparkles className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
                 <p className="text-muted-foreground text-sm">
-                  {mode === 'idle'
-                    ? 'Enter investor details and start a live call to begin'
-                    : mode === 'live'
-                    ? 'Listening for investor questions...'
-                    : 'Type an investor question to get an answer'}
+                  {phase === 'live'
+                    ? 'Escuchando… Liss detectará preguntas, objeciones y señales de compra.'
+                    : 'Escribe lo que dijo el cliente para obtener respuesta.'}
                 </p>
                 {isProcessing && (
                   <div className="flex items-center justify-center gap-2 mt-4">
@@ -956,7 +989,7 @@ export default function CallPage() {
               </motion.div>
             )}
             {!showAfterCall && [...questions].reverse().map((q) => (
-              <QuestionCard key={q.id} question={q} onDelete={handleDeleteQuestion} onAddToBank={handleAddToBank} />
+              <QuestionCard key={q.id} question={q} mode={mode} onDelete={handleDeleteQuestion} onAddToBank={handleAddToBank} />
             ))}
           </AnimatePresence>
 
@@ -965,31 +998,35 @@ export default function CallPage() {
               questions={questions}
               transcript={transcript}
               callId={callId || ''}
-              investorName={investorName || 'Investor'}
-              investorFirm={investorFirm}
+              investorName={businessName || investorName || 'Cliente'}
+              investorFirm={businessType || investorFirm}
               durationSeconds={callDuration}
               conversationTimeline={conversationTimeline}
-              onClose={() => { reset(); setShowAfterCall(false); setCallDuration(null); setMode('idle') }}
+              mode={modeId}
+              onClose={() => { reset(); setShowAfterCall(false); setCallDuration(null); setPhase('idle') }}
             />
           )}
 
           {showAfterCall && (
             <button
-              onClick={() => { reset(); setShowAfterCall(false); setCallDuration(null); setMode('idle') }}
+              onClick={() => { reset(); setShowAfterCall(false); setCallDuration(null); setPhase('idle') }}
               className="w-full glass-card text-sm py-3 rounded-xl hover:bg-white/[0.04] transition"
             >
-              Start New Call
+              Nueva reunión
             </button>
           )}
         </div>
 
         <div className="space-y-4">
-          {mode === 'live' && (
+          {phase === 'live' && (
             <>
+              {isSales && <ObjectiveTracker mode={mode} covered={coveredObjectives} />}
+              {isSales && <NextMoveCard move={nextMove} />}
+
               <div className="flex items-center gap-2 glass-card rounded-xl px-4 py-3">
                 <div className={`w-2 h-2 rounded-full ${deepgramCap.isRecording ? 'bg-green-400 animate-pulse' : 'bg-muted-foreground/30'}`} />
                 <span className="text-xs text-muted-foreground">
-                  {deepgramCap.isRecording ? 'Deepgram active' : 'Mic off'}
+                  {deepgramCap.isRecording ? 'Micro activo' : 'Micro apagado'}
                 </span>
               </div>
 
@@ -999,7 +1036,7 @@ export default function CallPage() {
                   className="w-full glass-card text-sm px-4 py-2.5 rounded-xl hover:bg-white/[0.04] transition flex items-center justify-center gap-2"
                 >
                   <Monitor className="w-4 h-4 text-gold" />
-                  Capture Tab Audio (hears investor)
+                  Capturar audio de pestaña (oír al cliente)
                 </button>
               )}
 
@@ -1007,8 +1044,8 @@ export default function CallPage() {
                 <div className="flex items-center gap-2 glass-card rounded-xl px-4 py-3 border-green-500/20">
                   <RadioTower className="w-3.5 h-3.5 text-green-400" />
                   <span className="text-xs text-muted-foreground">
-                    Tab audio active
-                    {tabAudio.tabAudioLevel > 0.1 && <span className="ml-1 text-green-400/80">(audio detected)</span>}
+                    Audio de pestaña activo
+                    {tabAudio.tabAudioLevel > 0.1 && <span className="ml-1 text-green-400/80">(audio detectado)</span>}
                   </span>
                 </div>
               )}
@@ -1023,7 +1060,7 @@ export default function CallPage() {
                 <div className="glass-card rounded-2xl p-4 h-40 overflow-y-auto border-gold/5">
                   <div className="flex items-center gap-2 mb-2">
                     <Radio className="w-3 h-3 text-gold" />
-                    <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Investor (tab)</span>
+                    <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Cliente (pestaña)</span>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{investorTranscript}</p>
                 </div>
@@ -1033,18 +1070,18 @@ export default function CallPage() {
             </>
           )}
 
-          {mode === 'manual' && (
+          {phase === 'manual' && (
             <div className="glass-card rounded-2xl p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <MessageSquare className="w-3.5 h-3.5 text-gold" />
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Type a question
+                  Escribe lo que dijo el cliente
                 </span>
               </div>
               <textarea
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder="Paste or type what the investor asked..."
+                placeholder="Pega o escribe lo que dijo el cliente..."
                 className="w-full bg-white/5 border border-border rounded-xl p-3 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 resize-none h-24"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -1065,7 +1102,7 @@ export default function CallPage() {
                   </>
                 ) : (
                   <>
-                    Get Answer <Send className="w-3.5 h-3.5" />
+                    Respuesta <Send className="w-3.5 h-3.5" />
                   </>
                 )}
               </button>
@@ -1073,12 +1110,12 @@ export default function CallPage() {
                 onClick={() => void startLive()}
                 className="text-xs text-gold hover:text-gold-light transition w-full text-center"
               >
-                Switch to live mode &rarr;
+                Cambiar a directo &rarr;
               </button>
             </div>
           )}
 
-          {(mode === 'idle' && !showAfterCall) && (
+          {(phase === 'idle' && !showAfterCall) && (
             <div className="glass-card rounded-2xl p-4">
               <div className="flex items-center gap-2 mb-3">
                 <Sparkles className="w-3.5 h-3.5 text-gold" />
@@ -1112,6 +1149,7 @@ export default function CallPage() {
           )}
         </div>
       </div>
+      )}
 
       <AnimatePresence>
         {popupQuestion && (

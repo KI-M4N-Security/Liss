@@ -2,21 +2,22 @@
 
 Loop state for Cypher's autonomous session. Each wake: read this, do a wave, update this, commit, verify build.
 
-## Status: WAVE 2 — in progress (UI)
-Branch `feat/liss-sales-copilot`. Build: clean after Wave 1.
+## Status: WAVE 3 — in progress (recap + settings)
+Branch `feat/liss-sales-copilot`. Build: clean after Wave 2.
 
 ## Done
 - Design/fundamentals doc: `docs/liss-sales-copilot.md`.
-- WAVE 1 (core, committed): `modes.ts`, `businessProfile.ts`, `prompts.ts` (sales builders + legacy kept),
-  `api/chat` (actions coverage/next_move/recap + robust JSON parser + mode/business threading),
-  `callStore.ts` (mode/prospect/objectives/nextMove), `schema.sql` (additive cols + relaxed CHECKs).
+- WAVE 1 (core, committed b5dc674): modes, businessProfile, prompts, api/chat, callStore, schema.
+- WAVE 2 (call page, committed): mode selector + prospect loader, objective tracker + next-move
+  (live polling every 25s + on each detection), objection/signal-aware detection gate (ES),
+  Spanish relabel throughout, SalesCopilot.tsx components, calls POST persists meeting context
+  (graceful fallback pre-migration), QuestionCard mode-aware header/categories.
 
 ## Next (in order)
-6. Call page — mode selector + prospect loader + objective tracker + next-move panel + relabel + send mode/x-business.
-7. `AfterCallPanel` — mode-aware recap (scorecard / brief / proposal).
-8. Settings — Business Profile UI + language toggle.
+7. `AfterCallPanel` — mode-aware recap tab (scorecard / brief / proposal) via `recap` action + ES follow-up.
+8. Settings — Business Profile UI (offer/pricing/positioning/tone/language) + LLM config.
 9. Landing + dashboard copy → ES sales framing.
-10. Verify: build clean + preview-pane render + one live `/api/chat` smoke; `/code-review` pass; commit each wave.
+10. Verify: build clean + preview-pane render + (optional) live `/api/chat` smoke; `/code-review` pass; commit each wave.
 
 ## IMPORTANT for Fran (morning)
 - Re-run `supabase/schema.sql` in the Supabase SQL editor to apply the additive migration

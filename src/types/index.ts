@@ -36,12 +36,17 @@ export interface Call {
 
 export type CallStatus = 'scheduled' | 'live' | 'completed'
 
+export type DetectedItemType = 'question' | 'objection' | 'signal'
+
 export interface CallQuestion {
   id: string
   call_id: string
   question_text: string
   detected_at: string
-  category: QuestionCategory | null
+  /** sales copilot: whether this was a question, objection, or buying signal */
+  itemType?: DetectedItemType
+  /** sales copilot: free-form category id from the active meeting mode */
+  category: QuestionCategory | string | null
   suggested_answer: string | null
   strongAnswer: string | null
   followUpQuestion: string | null
