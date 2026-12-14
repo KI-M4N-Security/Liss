@@ -49,9 +49,9 @@ export default function CallsPage() {
     })
     if (res.ok) {
       setCalls((prev) => prev.filter((c) => c.id !== id))
-      toast.success('Call deleted')
+      toast.success('Reunión eliminada')
     } else {
-      toast.error('Failed to delete call')
+      toast.error('No se pudo eliminar')
     }
     setConfirmDelete(null)
   }
@@ -59,14 +59,14 @@ export default function CallsPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Call History</h1>
-        <p className="text-muted-foreground text-sm mt-1">Review past investor calls, summaries, and follow-ups</p>
+        <h1 className="text-2xl font-bold tracking-tight">Historial</h1>
+        <p className="text-muted-foreground text-sm mt-1">Tus reuniones, su transcripción y el resultado de cada una</p>
       </div>
 
       {calls.length === 0 ? (
         <div className="glass-card rounded-2xl p-12 text-center">
           <Phone className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-          <p className="text-muted-foreground text-sm">No calls yet. Start your first investor call to see results here.</p>
+          <p className="text-muted-foreground text-sm">Aún no hay reuniones. Empieza una (o prueba el modo manual) y aparecerá aquí.</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -85,7 +85,7 @@ export default function CallsPage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
                     <p className="text-sm font-medium truncate">
-                      {call.investor_name || 'Unknown Investor'}
+                      {call.investor_name || 'Reunión'}
                     </p>
                     {call.investor_firm && (
                       <span className="text-xs text-muted-foreground/60">{call.investor_firm}</span>
@@ -126,13 +126,13 @@ export default function CallsPage() {
                       onClick={() => handleDelete(call.id)}
                       className="text-[10px] bg-destructive/20 text-destructive px-2 py-1 rounded-lg hover:bg-destructive/30 transition font-medium"
                     >
-                      Confirm
+                      Eliminar
                     </button>
                     <button
                       onClick={() => setConfirmDelete(null)}
                       className="text-[10px] text-muted-foreground/60 hover:text-muted-foreground px-2 py-1 rounded-lg transition"
                     >
-                      Cancel
+                      Cancelar
                     </button>
                   </div>
                 ) : (
