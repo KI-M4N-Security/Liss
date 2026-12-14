@@ -2,8 +2,21 @@
 
 Loop state for Cypher's autonomous session. Each wake: read this, do a wave, update this, commit, verify build.
 
-## Status: WAVE 3 — in progress (recap + settings)
-Branch `feat/liss-sales-copilot`. Build: clean after Wave 2.
+## Status: WAVE 3 — DONE. Next: polish/verify loop.
+Branch `feat/liss-sales-copilot`. Build: clean after Wave 3. Landing verified rendering in preview pane.
+
+## WAVE 3 done
+- AfterCallPanel: mode-aware RecapTab (scorecard / brief / proposal) default tab for sales,
+  Spanish tab labels + header, business header + mode threaded into recap/followup requests.
+- Settings: Business Profile card (seller/offer/pricing/included/positioning/tone/language) + ES relabel.
+- Landing + dashboard: full Spanish sales framing. Root metadata + html lang=es.
+- Verified: landing renders correctly in the browser pane (dark/gold theme intact).
+
+## Remaining polish ideas (loop)
+- Make SummaryTab/QuestionsTab/ObjectionsTab category labels mode-aware (currently show raw sales ids).
+- Thread mode into EmailTab (currently defaults to cierre for sales — fine, but be explicit).
+- Optional: live `/api/chat` smoke test with the real key; `/code-review` pass on the diff.
+- Persist recap/intake/objectives to `calls` on PATCH (needs migration run).
 
 ## Done
 - Design/fundamentals doc: `docs/liss-sales-copilot.md`.

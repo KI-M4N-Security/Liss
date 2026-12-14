@@ -5,11 +5,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   BarChart3, MessageSquare, FileText, Target, Mail,
   ClipboardList, TrendingUp, Sparkles, AlertTriangle,
-  Check, Copy, Plus, Trash2, Clock, Calendar, X,
+  Check, Copy, Plus, Trash2, Clock, Calendar, X, Award,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import type { CallQuestion } from '@/types'
 import { useAuth } from '@/components/providers'
+import { getMode, type MeetingMode } from '@/lib/modes'
+import { loadBusinessProfile, encodeBusinessHeader } from '@/lib/businessProfile'
 import { toast } from 'sonner'
 
 interface PromisedMaterial {
@@ -74,7 +76,166 @@ async function getLLMHeaders(user: AuthUser | null): Promise<Record<string, stri
       headers['x-model'] = config.model || 'mistralai/mistral-7b-instruct'
     } catch {}
   }
+  const biz = encodeBusinessHeader(loadBusinessProfile())
+  if (biz) headers['x-business'] = biz
   return headers
+}
+
+function conversationFrom(transcript: string, timeline?: ConversationEntry[]): string {
+  if (timeline && timeline.length) {
+    return timeline.map((e) => `${e.speaker === 'founder' ? 'Fran' : 'Cliente'}: ${e.text}`).join('\n')
+  }
+  return transcript
+}
+
+// --- Mode-specific recap: the walk-away artifact (scorecard / brief / proposal) ---
+interface ScorecardData { verdict?: string; reasons?: string[]; signals?: Record<string, string>; nextStep?: string }
+interface BriefData { gaps?: string[]; summary?: string; [k: string]: unknown }
+interface ProposalData { outcome?: string; summary?: string; openObjections?: string[]; promised?: string[]; followUpMessage?: string; crmStatus?: string }
+
+function RecapTab({ mode, transcript, timeline }: { mode: MeetingMode; transcript: string; timeline?: ConversationEntry[] }) {
+  const { user } = useAuth()
+  const [loading, setLoading] = useState(false)
+  const [recapType, setRecapType] = useState<string>('')
+  const [data, setData] = useState<Record<string, unknown> | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [followUp, setFollowUp] = useState('')
+
+  async function generate() {
+    setLoading(true)
+    try {
+      const convo = conversationFrom(transcript, timeline)
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: await getLLMHeaders(user),
+        body: JSON.stringify({ action: 'recap', mode: mode.id, transcript: convo }),
+      })
+      const json = await res.json()
+      setRecapType(json.type || mode.recapType)
+      setData(json.data || {})
+      if (json.type === 'proposal' && json.data?.followUpMessage) setFollowUp(json.data.followUpMessage)
+    } catch {
+      toast.error('No se pudo generar el resultado')
+    }
+    setLoading(false)
+  }
+
+  if (!data) {
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
+          {mode.recapType === 'scorecard' && 'Genera el veredicto de cualificación de este cliente.'}
+          {mode.recapType === 'brief' && 'Genera el brief con todo lo que se habló para construir la web.'}
+          {mode.recapType === 'proposal' && 'Genera el resultado del cierre y el mensaje de seguimiento.'}
+        </p>
+        <button onClick={generate} disabled={loading}
+          className="gold-gradient text-primary-foreground font-semibold px-4 py-2.5 rounded-xl text-sm flex items-center gap-2 disabled:opacity-50">
+          {loading ? <><div className="w-4 h-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" /> Generando…</> : <><Sparkles className="w-4 h-4" /> Generar resultado</>}
+        </button>
+      </div>
+    )
+  }
+
+  if (recapType === 'scorecard') {
+    const d = data as ScorecardData
+    const verdictColor = d.verdict === 'GO' ? 'bg-green-500/10 text-green-400 border-green-500/20'
+      : d.verdict === 'NO-GO' ? 'bg-red-500/10 text-red-400 border-red-500/20'
+      : 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
+    return (
+      <div className="space-y-4">
+        <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-sm font-bold ${verdictColor}`}>
+          <Award className="w-4 h-4" /> {d.verdict || '—'}
+        </div>
+        {d.reasons && d.reasons.length > 0 && (
+          <div className="space-y-1.5">
+            {d.reasons.map((r, i) => (
+              <div key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
+                <span className="w-1.5 h-1.5 rounded-full bg-gold mt-1.5 flex-shrink-0" />{r}
+              </div>
+            ))}
+          </div>
+        )}
+        {d.signals && (
+          <div className="grid grid-cols-2 gap-2">
+            {Object.entries(d.signals).map(([k, v]) => (
+              <div key={k} className="glass-card rounded-xl p-3">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{k}</p>
+                <p className="text-sm">{v}</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {d.nextStep && (
+          <div className="glass-card rounded-xl p-3 border-gold/20">
+            <p className="text-[10px] text-gold uppercase tracking-wider mb-1">Siguiente paso</p>
+            <p className="text-sm">{d.nextStep}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (recapType === 'brief') {
+    const d = data as BriefData
+    const fields = mode.intakeFields || []
+    const briefText = fields.map((f) => `${f.label}: ${(d[f.id] as string) || '—'}`).join('\n')
+    return (
+      <div className="space-y-3">
+        {d.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{d.summary as string}</p> : null}
+        <div className="space-y-2">
+          {fields.map((f) => (
+            <div key={f.id} className="glass-card rounded-xl p-3">
+              <p className="text-[10px] text-gold uppercase tracking-wider mb-0.5">{f.label}</p>
+              <p className="text-sm text-muted-foreground">{(d[f.id] as string) || <span className="italic text-muted-foreground/40">sin dato</span>}</p>
+            </div>
+          ))}
+        </div>
+        {d.gaps && d.gaps.length > 0 && (
+          <div className="glass-card rounded-xl p-3 border-yellow-500/20">
+            <p className="text-[10px] text-yellow-400 uppercase tracking-wider mb-1">Falta por preguntar</p>
+            {d.gaps.map((g, i) => <p key={i} className="text-xs text-muted-foreground">• {g}</p>)}
+          </div>
+        )}
+        <button
+          onClick={() => { navigator.clipboard.writeText(briefText); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+          className="glass-card text-xs px-3 py-2 rounded-xl hover:bg-white/[0.04] flex items-center gap-1">
+          {copied ? <><Check className="w-3 h-3 text-green-400" /> Copiado</> : <><Copy className="w-3 h-3" /> Copiar brief</>}
+        </button>
+      </div>
+    )
+  }
+
+  // proposal
+  const d = data as ProposalData
+  const outcomeColor = d.outcome === 'cerrado' ? 'text-green-400' : d.outcome === 'frio' ? 'text-red-400' : 'text-yellow-400'
+  return (
+    <div className="space-y-3">
+      {d.outcome && <p className={`text-sm font-bold uppercase tracking-wider ${outcomeColor}`}>{d.outcome}</p>}
+      {d.summary && <p className="text-sm text-muted-foreground leading-relaxed">{d.summary}</p>}
+      {d.openObjections && d.openObjections.length > 0 && (
+        <div className="glass-card rounded-xl p-3 border-destructive/20">
+          <p className="text-[10px] text-destructive uppercase tracking-wider mb-1">Objeciones abiertas</p>
+          {d.openObjections.map((o, i) => <p key={i} className="text-xs text-muted-foreground">• {o}</p>)}
+        </div>
+      )}
+      {d.promised && d.promised.length > 0 && (
+        <div className="glass-card rounded-xl p-3">
+          <p className="text-[10px] text-gold uppercase tracking-wider mb-1">Prometido</p>
+          {d.promised.map((p, i) => <p key={i} className="text-xs text-muted-foreground">• {p}</p>)}
+        </div>
+      )}
+      <div>
+        <p className="text-[10px] text-gold uppercase tracking-wider mb-1">Mensaje de seguimiento</p>
+        <textarea value={followUp} onChange={(e) => setFollowUp(e.target.value)}
+          className="w-full bg-white/5 border border-border rounded-xl p-3 text-sm text-foreground focus:outline-none focus:border-gold/50 h-32 resize-none" />
+        <button
+          onClick={() => { navigator.clipboard.writeText(followUp); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+          className="glass-card text-xs px-3 py-2 rounded-xl hover:bg-white/[0.04] flex items-center gap-1 mt-2">
+          {copied ? <><Check className="w-3 h-3 text-green-400" /> Copiado</> : <><Copy className="w-3 h-3" /> Copiar mensaje</>}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function SummaryTab({ questions, transcript, investorName, investorFirm, durationSeconds }: {
@@ -536,18 +697,21 @@ function ImproveTab({ questions }: { questions: CallQuestion[] }) {
   )
 }
 
-export function AfterCallPanel({ questions, transcript, callId, investorName, investorFirm, durationSeconds, conversationTimeline, onClose }: AfterCallPanelProps) {
-  const [activeTab, setActiveTab] = useState('summary')
+export function AfterCallPanel({ questions, transcript, callId, investorName, investorFirm, durationSeconds, conversationTimeline, mode, onClose }: AfterCallPanelProps) {
+  const meetingMode = getMode(mode)
+  const isSales = meetingMode.recapType !== 'investor'
+  const [activeTab, setActiveTab] = useState(isSales ? 'recap' : 'summary')
 
   const tabs = [
-    { id: 'summary', label: 'Summary', icon: BarChart3 },
-    { id: 'questions', label: 'Questions', icon: MessageSquare },
-    { id: 'transcript', label: 'Transcript', icon: FileText },
-    { id: 'objections', label: 'Objections', icon: AlertTriangle },
-    { id: 'materials', label: 'Materials', icon: ClipboardList },
-    { id: 'email', label: 'Email', icon: Mail },
+    ...(isSales ? [{ id: 'recap', label: 'Resultado', icon: Award }] : []),
+    { id: 'summary', label: 'Resumen', icon: BarChart3 },
+    { id: 'questions', label: isSales ? 'Detectado' : 'Questions', icon: MessageSquare },
+    { id: 'transcript', label: 'Transcripción', icon: FileText },
+    { id: 'objections', label: 'Objeciones', icon: AlertTriangle },
+    { id: 'materials', label: 'Pendientes', icon: ClipboardList },
+    { id: 'email', label: 'Mensaje', icon: Mail },
     { id: 'crm', label: 'CRM', icon: TrendingUp },
-    { id: 'improve', label: 'Improve', icon: Sparkles },
+    { id: 'improve', label: 'Mejorar', icon: Sparkles },
   ]
 
   return (
@@ -559,8 +723,8 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
       <div className="p-5 border-b border-border">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-semibold text-lg">Call Recap &mdash; {investorName || 'Investor Call'}</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">{questions.length} questions &middot; {formatDuration(durationSeconds)}</p>
+            <h2 className="font-semibold text-lg">Resumen &mdash; {investorName || 'Reunión'}</h2>
+            <p className="text-xs text-muted-foreground mt-0.5">{meetingMode.label} &middot; {questions.length} detectados &middot; {formatDuration(durationSeconds)}</p>
           </div>
           <button onClick={onClose} className="glass-card text-xs px-3 py-2 rounded-xl hover:bg-white/[0.04] flex items-center gap-1">
             Close <X className="w-3 h-3" />
@@ -587,6 +751,11 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
 
       <div className="p-5">
         <AnimatePresence mode="wait">
+          {activeTab === 'recap' && (
+            <motion.div key="recap" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              <RecapTab mode={meetingMode} transcript={transcript} timeline={conversationTimeline} />
+            </motion.div>
+          )}
           {activeTab === 'summary' && (
             <motion.div key="summary" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
               <SummaryTab questions={questions} transcript={transcript} investorName={investorName} investorFirm={investorFirm} durationSeconds={durationSeconds} />

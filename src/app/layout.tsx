@@ -3,8 +3,8 @@ import './globals.css'
 import { AuthProvider, Providers } from '@/components/providers'
 
 export const metadata: Metadata = {
-  title: 'Liss - Your Fundraising Brain',
-  description: 'Live AI support for fundraising calls, investor updates, and strategic founder conversations.',
+  title: 'Liss — Tu copiloto de ventas',
+  description: 'Liss te escucha en cada reunión, detecta preguntas y objeciones, y te da la réplica justa para cerrar más ventas.',
 }
 
 export default function RootLayout({
@@ -13,7 +13,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="es" className="dark">
       <body className="font-sans antialiased" suppressHydrationWarning>
         <AuthProvider>
           <Providers>{children}</Providers>

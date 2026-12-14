@@ -5,29 +5,29 @@ import { Phone, Brain, FileText } from 'lucide-react'
 import Link from 'next/link'
 
 const stats = [
-  { label: 'Calls This Month', value: '0', change: '3 free remaining', href: '/dashboard/call' },
-  { label: 'Brain Documents', value: '0', change: 'Upload your deck', href: '/dashboard/brain' },
-  { label: 'Questions Analyzed', value: '0', change: 'Start a call', href: '/dashboard/call' },
-  { label: 'Investors Tracked', value: '0', change: 'Prep mode', href: '/dashboard/prep' },
+  { label: 'Reuniones este mes', value: '0', change: 'Empezar', href: '/dashboard/call' },
+  { label: 'Material cargado', value: '0', change: 'Sube la oferta y fotos', href: '/dashboard/brain' },
+  { label: 'Detectado', value: '0', change: 'Preguntas y objeciones', href: '/dashboard/call' },
+  { label: 'Clientes', value: '0', change: 'En seguimiento', href: '/dashboard/prep' },
 ]
 
 const quickActions = [
   {
-    icon: Brain,
-    title: 'Upload your deck',
-    description: 'Feed Liss your pitch deck, metrics, and notes',
-    href: '/dashboard/brain',
-  },
-  {
     icon: Phone,
-    title: 'Start a live call',
-    description: 'Launch the copilot for your next investor meeting',
+    title: 'Empezar reunión',
+    description: 'Lanza el copiloto para tu próxima reunión de ventas',
     href: '/dashboard/call',
   },
   {
+    icon: Brain,
+    title: 'Sube el material',
+    description: 'Oferta, preview, fotos y notas del cliente',
+    href: '/dashboard/brain',
+  },
+  {
     icon: FileText,
-    title: 'Prep Mode',
-    description: 'Practice with AI-generated investor questions',
+    title: 'Preparar',
+    description: 'Ensaya objeciones antes de la reunión',
     href: '/dashboard/prep',
   },
 ]
@@ -36,8 +36,8 @@ export default function DashboardPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
-        <p className="text-muted-foreground text-sm mt-1">Your fundraising command center</p>
+        <h1 className="text-2xl font-bold tracking-tight">Panel</h1>
+        <p className="text-muted-foreground text-sm mt-1">Tu centro de mando de ventas</p>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -60,7 +60,7 @@ export default function DashboardPage() {
       </div>
 
       <div>
-        <h2 className="text-lg font-semibold mb-4">Quick Actions</h2>
+        <h2 className="text-lg font-semibold mb-4">Acciones rápidas</h2>
         <div className="grid md:grid-cols-3 gap-4">
           {quickActions.map((action, i) => (
             <motion.div
@@ -87,8 +87,8 @@ export default function DashboardPage() {
       <div className="glass-card rounded-2xl p-6 border-gold/10">
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="font-semibold mb-1">Setup Checklist</h3>
-            <p className="text-sm text-muted-foreground">Get Liss ready for your next investor call</p>
+            <h3 className="font-semibold mb-1">Primeros pasos</h3>
+            <p className="text-sm text-muted-foreground">Deja Liss listo para tu próxima reunión</p>
           </div>
           <div className="w-8 h-8 rounded-full bg-gold/10 flex items-center justify-center">
             <span className="text-xs font-bold text-gold">0/4</span>
@@ -96,10 +96,10 @@ export default function DashboardPage() {
         </div>
         <div className="mt-4 space-y-2">
           {[
-            { label: 'Upload your pitch deck', done: false },
-            { label: 'Add company metrics', done: false },
-            { label: 'Connect your LLM provider', done: false },
-            { label: 'Schedule a practice call', done: false },
+            { label: 'Conecta tu proveedor LLM (Ajustes)', done: false },
+            { label: 'Rellena tu perfil de negocio', done: false },
+            { label: 'Sube el material del cliente', done: false },
+            { label: 'Haz una reunión de prueba', done: false },
           ].map((item) => (
             <div key={item.label} className="flex items-center gap-3 text-sm">
               <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${

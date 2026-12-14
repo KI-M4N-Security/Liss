@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Key, Save, Check, RefreshCw, Zap, Info } from 'lucide-react'
+import { Key, Save, Check, RefreshCw, Zap, Info, Briefcase } from 'lucide-react'
+import { loadBusinessProfile, saveBusinessProfile, DEFAULT_BUSINESS_PROFILE, type BusinessProfile } from '@/lib/businessProfile'
 
 interface LLMConfig {
   provider: string
@@ -36,11 +37,19 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<string | null>(null)
+  const [biz, setBiz] = useState<BusinessProfile>(() => loadBusinessProfile())
+  const [bizSaved, setBizSaved] = useState(false)
 
   function handleSave() {
     localStorage.setItem('liss-llm-config', JSON.stringify(config))
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
+  }
+
+  function handleSaveBiz() {
+    saveBusinessProfile(biz)
+    setBizSaved(true)
+    setTimeout(() => setBizSaved(false), 2000)
   }
 
   async function handleTest() {
@@ -71,8 +80,8 @@ export default function SettingsPage() {
   return (
     <div className="max-w-3xl mx-auto space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-        <p className="text-muted-foreground text-sm mt-1">Configure your Liss experience</p>
+        <h1 className="text-2xl font-bold tracking-tight">Ajustes</h1>
+        <p className="text-muted-foreground text-sm mt-1">Configura Liss y tu perfil de negocio</p>
       </div>
 
       <div className="glass-card rounded-2xl p-6 space-y-6">
@@ -178,15 +187,84 @@ export default function SettingsPage() {
         )}
       </div>
 
+      <div className="glass-card rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gold/10 flex items-center justify-center">
+            <Briefcase className="w-5 h-5 text-gold" />
+          </div>
+          <div>
+            <h2 className="font-semibold">Perfil de negocio</h2>
+            <p className="text-sm text-muted-foreground">
+              Tu oferta y posicionamiento. Liss lo usa en cada respuesta, incluso sin documentos subidos.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm text-muted-foreground mb-1.5">Quién vende</label>
+            <input
+              value={biz.seller}
+              onChange={(e) => setBiz({ ...biz, seller: e.target.value })}
+              className="w-full bg-white/5 border border-border rounded-xl py-2.5 px-3 text-sm text-foreground focus:outline-none focus:border-gold/50"
+            />
+          </div>
+          {([
+            ['offer', 'Qué vendemos'],
+            ['pricing', 'Precio'],
+            ['included', 'Qué incluye'],
+            ['positioning', 'Posicionamiento / por qué nosotros'],
+            ['tone', 'Tono para textos que redacte Liss'],
+          ] as const).map(([field, label]) => (
+            <div key={field}>
+              <label className="block text-sm text-muted-foreground mb-1.5">{label}</label>
+              <textarea
+                value={biz[field]}
+                onChange={(e) => setBiz({ ...biz, [field]: e.target.value })}
+                className="w-full bg-white/5 border border-border rounded-xl py-2.5 px-3 text-sm text-foreground focus:outline-none focus:border-gold/50 resize-none h-20"
+              />
+            </div>
+          ))}
+          <div>
+            <label className="block text-sm text-muted-foreground mb-1.5">Idioma por defecto</label>
+            <div className="flex gap-2">
+              {(['es', 'en'] as const).map((l) => (
+                <button
+                  key={l}
+                  onClick={() => setBiz({ ...biz, language: l })}
+                  className={`glass-card rounded-xl px-4 py-2 text-sm transition border ${biz.language === l ? 'border-gold/40 bg-gold/5 text-gold' : 'hover:bg-white/[0.03]'}`}
+                >
+                  {l === 'es' ? 'Español' : 'English'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleSaveBiz}
+            className="gold-gradient text-primary-foreground font-semibold px-5 py-2.5 rounded-xl hover:opacity-90 transition flex items-center gap-2 text-sm"
+          >
+            {bizSaved ? <><Check className="w-4 h-4" /> Guardado</> : <><Save className="w-4 h-4" /> Guardar perfil</>}
+          </button>
+          <button
+            onClick={() => setBiz(DEFAULT_BUSINESS_PROFILE)}
+            className="glass-card text-sm px-5 py-2.5 rounded-xl hover:bg-white/[0.04] transition"
+          >
+            Restablecer
+          </button>
+        </div>
+      </div>
+
       <div className="glass-card rounded-2xl p-6">
         <div className="flex items-start gap-3 mb-4">
           <Info className="w-5 h-5 text-gold mt-0.5" />
           <div>
-            <h3 className="font-semibold mb-1">About Liss</h3>
+            <h3 className="font-semibold mb-1">Sobre Liss</h3>
             <div className="text-sm text-muted-foreground space-y-1">
-              <p>Version 0.1.0 &mdash; MVP</p>
-              <p>Built as part of the 12 Startups in 12 Months challenge</p>
-              <p>Stack: Next.js 15, Supabase, OpenRouter, Tailwind v4</p>
+              <p>Copiloto de ventas &mdash; modos Validar / Brief / Cierre</p>
+              <p>Stack: Next.js 16, Supabase, OpenRouter, Deepgram, Tailwind v4</p>
             </div>
           </div>
         </div>
