@@ -51,21 +51,19 @@ export default function LoginPage() {
               transition={{ duration: 0.8 }}
             >
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full glass-card text-xs text-gold font-medium mb-6">
-                Fundraising Brain
+                Copiloto de ventas
               </div>
               <h1 className="text-4xl font-bold tracking-tight mb-4">
-                Your investor calls,{' '}
-                <span className="gold-text">under control</span>
+                Cada reunión,{' '}
+                <span className="gold-text">bajo control</span>
               </h1>
               <p className="text-muted-foreground leading-relaxed">
-                Real-time question detection, evidence-backed answers, and post-call follow-ups.
-                All powered by your own documents.
-              </p>
+                Liss escucha, te dice qué preguntar, detecta Dolor, Dinero y Deseo, y te deja el seguimiento listo.              </p>
             </motion.div>
           </div>
 
           <div className="text-xs text-muted-foreground/60">
-            Part of the 12 Startups in 12 Months challenge
+            Hecho en Dénia
           </div>
         </div>
       </div>
@@ -85,8 +83,8 @@ export default function LoginPage() {
           </div>
 
           <div className="mb-8">
-            <h2 className="text-3xl font-bold mb-2">Welcome back</h2>
-            <p className="text-muted-foreground">Sign in to your fundraising command center</p>
+            <h2 className="text-3xl font-bold mb-2">Hola de nuevo</h2>
+            <p className="text-muted-foreground">Entra en tu centro de ventas</p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -98,7 +96,7 @@ export default function LoginPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="founder@startup.com"
+                  placeholder="tu@email.com"
                   className="w-full bg-white/5 border border-border rounded-xl py-3.5 pl-11 pr-4 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 transition text-sm"
                   required
                 />
@@ -106,14 +104,14 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-sm text-muted-foreground mb-2">Password</label>
+              <label className="block text-sm text-muted-foreground mb-2">Contraseña</label>
               <div className="relative">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder="Tu contraseña"
                   className="w-full bg-white/5 border border-border rounded-xl py-3.5 pl-11 pr-11 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 transition text-sm"
                   required
                 />
@@ -146,22 +144,22 @@ export default function LoginPage() {
                 <div className="w-5 h-5 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
               ) : (
                 <>
-                  Sign In <ArrowRight className="w-4 h-4" />
+                  Entrar <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </form>
 
           <p className="mt-8 text-center text-sm text-muted-foreground">
-            Don&apos;t have an account?{' '}
+            ¿No tienes cuenta?{' '}
             <Link href="/signup" className="text-gold hover:text-gold-light font-medium">
-              Start your free trial
+              Créala gratis
             </Link>
           </p>
 
           <div className="mt-6 text-center">
             <Link href="/" className="text-muted-foreground/60 hover:text-muted-foreground text-xs">
-              ← Back home
+              ← Volver al inicio
             </Link>
           </div>
         </motion.div>

@@ -1,6 +1,21 @@
 import { create } from 'zustand'
 import type { Call, CallQuestion, CallAction } from '@/types'
 import { DEFAULT_MODE_ID, type MeetingModeId } from '@/lib/modes'
+import type { CallPhaseId, ThreeD } from '@/lib/salesMethod'
+
+/** Output of the live coach tick (/api/chat action "coach"). */
+export interface CoachState {
+  phase: CallPhaseId | null
+  threeD: ThreeD
+  questions: { q: string; why: string; target: string }[]
+  reinforce: string[]
+  mirror: string[]
+  solution: { id: string; fit: number; why: string }
+  alert: string
+  move: string
+  franTalk: number | null
+  updatedAt: number
+}
 
 interface ConversationEntry {
   speaker: 'founder' | 'investor'
@@ -27,6 +42,12 @@ interface CallState {
   previewUrl: string
   coveredObjectives: string[]
   nextMove: string
+  clientId: string | null
+  coach: CoachState | null
+  /** client expressions collected during this call (for mirroring) */
+  mirrorTerms: string[]
+  setClientId: (id: string | null) => void
+  setCoach: (coach: CoachState) => void
   setCall: (call: Call | null) => void
   setCallId: (id: string) => void
   setLive: (live: boolean) => void
@@ -68,6 +89,22 @@ export const useCallStore = create<CallState>((set) => ({
   previewUrl: '',
   coveredObjectives: [],
   nextMove: '',
+  clientId: null,
+  coach: null,
+  mirrorTerms: [],
+  setClientId: (clientId) => set({ clientId }),
+  setCoach: (coach) =>
+    set((state) => {
+      // keep every literal expression heard this call, newest first, no duplicates
+      const seen = new Set<string>()
+      const mirrorTerms = [...coach.mirror, ...state.mirrorTerms].filter((t) => {
+        const k = t.trim().toLowerCase()
+        if (!k || seen.has(k)) return false
+        seen.add(k)
+        return true
+      }).slice(0, 30)
+      return { coach, mirrorTerms, nextMove: coach.move || state.nextMove }
+    }),
   setCall: (call) => set({ currentCall: call }),
   setCallId: (id) => set({ callId: id }),
   setLive: (live) => set({ isLive: live }),
@@ -90,7 +127,7 @@ export const useCallStore = create<CallState>((set) => ({
     set((state) => ({ investorTranscript: state.investorTranscript + text + '\n' })),
   addConversationEntry: (entry) =>
     set((state) => ({ conversationTimeline: [...state.conversationTimeline, entry] })),
-  clearTranscript: () => set({ transcript: '', investorTranscript: '', conversationTimeline: [], questions: [], coveredObjectives: [], nextMove: '' }),
+  clearTranscript: () => set({ transcript: '', investorTranscript: '', conversationTimeline: [], questions: [], coveredObjectives: [], nextMove: '', coach: null, mirrorTerms: [] }),
   addAction: (action) =>
     set((state) => ({ actions: [...state.actions, action] })),
   setAudioLevel: (level) => set({ audioLevel: level }),
@@ -114,5 +151,8 @@ export const useCallStore = create<CallState>((set) => ({
       previewUrl: '',
       coveredObjectives: [],
       nextMove: '',
+      clientId: null,
+      coach: null,
+      mirrorTerms: [],
     })),
 }))

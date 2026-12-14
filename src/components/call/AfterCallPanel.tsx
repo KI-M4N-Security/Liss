@@ -11,7 +11,12 @@ import { supabase } from '@/lib/supabase'
 import type { CallQuestion } from '@/types'
 import { useAuth } from '@/components/providers'
 import { getMode, type MeetingMode } from '@/lib/modes'
-import { loadBusinessProfile, encodeBusinessHeader } from '@/lib/businessProfile'
+import { llmHeaders, salesContextPayload } from '@/lib/llmClient'
+import { loadSolutions } from '@/lib/solutions'
+import { normalizeThreeD, type ThreeD } from '@/lib/salesMethod'
+import { useClientStore, newClient } from '@/stores/clientStore'
+import { useCallStore } from '@/stores/callStore'
+import { ThreeDPanel } from '@/components/call/LiveCoach'
 import { toast } from 'sonner'
 
 interface PromisedMaterial {
@@ -35,6 +40,7 @@ interface AfterCallPanelProps {
   durationSeconds: number | null
   conversationTimeline?: ConversationEntry[]
   mode?: string
+  clientId?: string | null
   onClose: () => void
 }
 
@@ -63,22 +69,12 @@ function formatDuration(seconds: number | null): string {
 }
 
 async function getLLMHeaders(user: AuthUser | null): Promise<Record<string, string>> {
-  const saved = localStorage.getItem('liss-llm-config')
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-user-id': user?.id || '' }
+  const extra: Record<string, string> = { 'x-user-id': user?.id || '' }
   const session = await supabase.auth.getSession()
   if (session.data.session?.access_token) {
-    headers.Authorization = `Bearer ${session.data.session.access_token}`
+    extra.Authorization = `Bearer ${session.data.session.access_token}`
   }
-  if (saved) {
-    try {
-      const config = JSON.parse(saved)
-      if (config.apiKey) headers['x-api-key'] = config.apiKey
-      headers['x-model'] = config.model || 'mistralai/mistral-7b-instruct'
-    } catch {}
-  }
-  const biz = encodeBusinessHeader(loadBusinessProfile())
-  if (biz) headers['x-business'] = biz
-  return headers
+  return llmHeaders(extra)
 }
 
 function conversationFrom(transcript: string, timeline?: ConversationEntry[]): string {
@@ -91,10 +87,88 @@ function conversationFrom(transcript: string, timeline?: ConversationEntry[]): s
 // --- Mode-specific recap: the walk-away artifact (scorecard / brief / proposal) ---
 interface ScorecardData { verdict?: string; reasons?: string[]; signals?: Record<string, string>; nextStep?: string }
 interface BriefData { gaps?: string[]; summary?: string; [k: string]: unknown }
-interface ProposalData { outcome?: string; summary?: string; openObjections?: string[]; promised?: string[]; followUpMessage?: string; crmStatus?: string }
+interface ProposalData { outcome?: string; summary?: string; openObjections?: string[]; promised?: string[]; followUpMessage?: string; crmStatus?: string; vocabulary?: string[] }
+interface ThreeDData {
+  threeD?: ThreeD
+  verdict?: 'PROPUESTA' | 'NUTRIR' | 'DESCARTAR'
+  reasons?: string[]
+  situationA?: string
+  situationB?: string
+  solution?: { id?: string; why?: string; angle?: string }
+  vocabulary?: string[]
+  decisores?: string
+  objections?: string[]
+  nextStep?: string
+  followUpMessage?: string
+}
 
-function RecapTab({ mode, transcript, timeline }: { mode: MeetingMode; transcript: string; timeline?: ConversationEntry[] }) {
+const VERDICT_STYLE: Record<string, string> = {
+  PROPUESTA: 'bg-green-500/10 text-green-400 border-green-500/20',
+  NUTRIR: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
+  DESCARTAR: 'bg-red-500/10 text-red-400 border-red-500/20',
+}
+
+function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose }: {
+  mode: MeetingMode; transcript: string; timeline?: ConversationEntry[]
+  clientId?: string | null; clientName: string; onClose: () => void
+}) {
   const { user } = useAuth()
+  const updateClient = useClientStore((s) => s.update)
+  const addClient = useClientStore((s) => s.add)
+  const addVocabulary = useClientStore((s) => s.addVocabulary)
+  const addHistory = useClientStore((s) => s.addHistory)
+  const [savedClientId, setSavedClientId] = useState<string | null>(clientId || null)
+
+  /** Ensure there's a dossier for this client (creates one from the meeting if needed). */
+  function ensureClient(): string {
+    if (savedClientId) return savedClientId
+    const c = newClient({ name: clientName || 'Cliente', stage: 'cualificacion' })
+    addClient(c)
+    setSavedClientId(c.id)
+    return c.id
+  }
+
+  function saveToClient(json: { type?: string; data?: Record<string, unknown> }) {
+    const d = json.data || {}
+    const id = ensureClient()
+    const vocab = Array.isArray(d.vocabulary) ? (d.vocabulary as string[]) : []
+    if (vocab.length) addVocabulary(id, vocab)
+    if (json.type === 'threed') {
+      const t = d as ThreeDData
+      updateClient(id, {
+        threeD: normalizeThreeD(t.threeD),
+        ...(t.solution?.id ? { recommendedSolutionId: t.solution.id } : {}),
+        ...(t.verdict === 'DESCARTAR' ? { stage: 'perdido' as const } : {}),
+      })
+      addHistory(id, {
+        date: new Date().toISOString(),
+        mode: mode.label,
+        verdict: t.verdict,
+        summary: [t.situationA && `Hoy: ${t.situationA}`, t.situationB && `Quiere: ${t.situationB}`, t.nextStep && `Siguiente: ${t.nextStep}`].filter(Boolean).join(' · '),
+      })
+    } else if (json.type === 'proposal') {
+      const p = d as ProposalData
+      if (p.outcome === 'cerrado') updateClient(id, { stage: 'cliente' })
+      addHistory(id, { date: new Date().toISOString(), mode: mode.label, verdict: p.outcome, summary: p.summary || '' })
+    } else if (json.type === 'brief') {
+      addHistory(id, { date: new Date().toISOString(), mode: mode.label, summary: String(d.summary || '') })
+    }
+  }
+
+  /** 3D complete → move the client to the proposal call, prefilled. */
+  function promoteToProposal() {
+    const id = ensureClient()
+    updateClient(id, { stage: 'propuesta' })
+    const c = useClientStore.getState().clients.find((x) => x.id === id)
+    onClose()
+    const st = useCallStore.getState()
+    st.setMode('cierre')
+    st.setClientId(id)
+    st.setBusinessName(c?.name || clientName)
+    st.setBusinessType(c?.sector || '')
+    if (c?.web) st.setPreviewUrl(c.web)
+    toast.success('Lista la llamada de propuesta. Liss ya tiene sus 3D y sus palabras.')
+  }
   const [loading, setLoading] = useState(false)
   const [recapType, setRecapType] = useState<string>('')
   const [data, setData] = useState<Record<string, unknown> | null>(null)
@@ -108,12 +182,14 @@ function RecapTab({ mode, transcript, timeline }: { mode: MeetingMode; transcrip
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: await getLLMHeaders(user),
-        body: JSON.stringify({ action: 'recap', mode: mode.id, transcript: convo }),
+        body: JSON.stringify({ action: 'recap', mode: mode.id, transcript: convo, ctx: salesContextPayload(savedClientId) }),
       })
       const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'recap failed')
       setRecapType(json.type || mode.recapType)
       setData(json.data || {})
-      if (json.type === 'proposal' && json.data?.followUpMessage) setFollowUp(json.data.followUpMessage)
+      if ((json.type === 'proposal' || json.type === 'threed') && json.data?.followUpMessage) setFollowUp(json.data.followUpMessage)
+      saveToClient(json)
     } catch {
       toast.error('No se pudo generar el resultado')
     }
@@ -124,7 +200,7 @@ function RecapTab({ mode, transcript, timeline }: { mode: MeetingMode; transcrip
     return (
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">
-          {mode.recapType === 'scorecard' && 'Genera el veredicto de cualificación de este cliente.'}
+          {mode.recapType === 'scorecard' && 'Genera el recap 3D (Dolor, Dinero, Deseo), la solución que encaja y sus palabras. Se guarda en la ficha del cliente.'}
           {mode.recapType === 'brief' && 'Genera el brief con todo lo que se habló para construir la web.'}
           {mode.recapType === 'proposal' && 'Genera el resultado del cierre y el mensaje de seguimiento.'}
         </p>
@@ -132,6 +208,102 @@ function RecapTab({ mode, transcript, timeline }: { mode: MeetingMode; transcrip
           className="gold-gradient text-primary-foreground font-semibold px-4 py-2.5 rounded-xl text-sm flex items-center gap-2 disabled:opacity-50">
           {loading ? <><div className="w-4 h-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" /> Generando…</> : <><Sparkles className="w-4 h-4" /> Generar resultado</>}
         </button>
+      </div>
+    )
+  }
+
+  if (recapType === 'threed') {
+    const d = data as ThreeDData
+    const sol = d.solution?.id ? loadSolutions().find((x) => x.id === d.solution!.id) : undefined
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-sm font-bold ${VERDICT_STYLE[d.verdict || 'NUTRIR']}`}>
+            <Award className="w-4 h-4" /> {d.verdict === 'PROPUESTA' ? 'Tiene las 3D → propuesta' : d.verdict === 'DESCARTAR' ? 'Descartar' : 'Nutrir'}
+          </div>
+          {d.verdict === 'PROPUESTA' && (
+            <button onClick={promoteToProposal}
+              className="gold-gradient text-primary-foreground font-semibold px-4 py-2 rounded-xl text-sm">
+              Preparar llamada de propuesta →
+            </button>
+          )}
+        </div>
+
+        <ThreeDPanel threeD={normalizeThreeD(d.threeD)} />
+
+        {(d.situationA || d.situationB) && (
+          <div className="grid sm:grid-cols-2 gap-2">
+            <div className="glass-card rounded-xl p-3">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">A · Hoy</p>
+              <p className="text-sm">{d.situationA || '—'}</p>
+            </div>
+            <div className="glass-card rounded-xl p-3 border-gold/20">
+              <p className="text-[10px] text-gold uppercase tracking-wider mb-0.5">B · Lo que quiere</p>
+              <p className="text-sm">{d.situationB || '—'}</p>
+            </div>
+          </div>
+        )}
+
+        {d.solution?.id && (
+          <div className="glass-card rounded-xl p-4 border-gold/20">
+            <p className="text-[10px] text-gold uppercase tracking-wider mb-1">La mejor solución alcanzable</p>
+            <p className="text-sm font-semibold">{sol?.name || d.solution.id}{sol?.price ? <span className="text-muted-foreground font-normal"> · {sol.price}</span> : null}</p>
+            {d.solution.why && <p className="text-xs text-muted-foreground mt-1">{d.solution.why}</p>}
+            {d.solution.angle && <p className="text-sm mt-2 leading-relaxed"><span className="text-gold">Cómo presentarla:</span> {d.solution.angle}</p>}
+          </div>
+        )}
+
+        {d.vocabulary && d.vocabulary.length > 0 && (
+          <div>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1.5">Sus palabras (para la propuesta)</p>
+            <div className="flex flex-wrap gap-1.5">
+              {d.vocabulary.map((v) => <span key={v} className="text-xs px-2 py-1 rounded-lg bg-white/5 border border-border/50">“{v}”</span>)}
+            </div>
+          </div>
+        )}
+
+        <div className="grid sm:grid-cols-2 gap-2">
+          {d.decisores && (
+            <div className="glass-card rounded-xl p-3">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">Decisores</p>
+              <p className="text-sm">{d.decisores}</p>
+            </div>
+          )}
+          {d.nextStep && (
+            <div className="glass-card rounded-xl p-3 border-gold/20">
+              <p className="text-[10px] text-gold uppercase tracking-wider mb-0.5">Siguiente paso</p>
+              <p className="text-sm">{d.nextStep}</p>
+            </div>
+          )}
+        </div>
+
+        {d.reasons && d.reasons.length > 0 && (
+          <div className="space-y-1">
+            {d.reasons.map((r, i) => (
+              <div key={i} className="flex items-start gap-2 text-xs text-muted-foreground">
+                <span className="w-1.5 h-1.5 rounded-full bg-gold mt-1.5 flex-shrink-0" />{r}
+              </div>
+            ))}
+          </div>
+        )}
+        {d.objections && d.objections.length > 0 && (
+          <div className="glass-card rounded-xl p-3 border-destructive/20">
+            <p className="text-[10px] text-destructive uppercase tracking-wider mb-1">Dudas que asomaron</p>
+            {d.objections.map((o, i) => <p key={i} className="text-xs text-muted-foreground">• {o}</p>)}
+          </div>
+        )}
+
+        <div>
+          <p className="text-[10px] text-gold uppercase tracking-wider mb-1">Mensaje de seguimiento (con sus palabras)</p>
+          <textarea value={followUp} onChange={(e) => setFollowUp(e.target.value)}
+            className="w-full bg-white/5 border border-border rounded-xl p-3 text-sm text-foreground focus:outline-none focus:border-gold/50 h-28 resize-none" />
+          <button
+            onClick={() => { navigator.clipboard.writeText(followUp); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+            className="glass-card text-xs px-3 py-2 rounded-xl hover:bg-white/[0.04] flex items-center gap-1 mt-2">
+            {copied ? <><Check className="w-3 h-3 text-green-400" /> Copiado</> : <><Copy className="w-3 h-3" /> Copiar mensaje</>}
+          </button>
+        </div>
+        <p className="text-[11px] text-muted-foreground/60">Guardado en la ficha del cliente.</p>
       </div>
     )
   }
@@ -697,7 +869,7 @@ function ImproveTab({ questions }: { questions: CallQuestion[] }) {
   )
 }
 
-export function AfterCallPanel({ questions, transcript, callId, investorName, investorFirm, durationSeconds, conversationTimeline, mode, onClose }: AfterCallPanelProps) {
+export function AfterCallPanel({ questions, transcript, callId, investorName, investorFirm, durationSeconds, conversationTimeline, mode, clientId, onClose }: AfterCallPanelProps) {
   const meetingMode = getMode(mode)
   const isSales = meetingMode.recapType !== 'investor'
   const [activeTab, setActiveTab] = useState(isSales ? 'recap' : 'summary')
@@ -753,7 +925,7 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
         <AnimatePresence mode="wait">
           {activeTab === 'recap' && (
             <motion.div key="recap" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-              <RecapTab mode={meetingMode} transcript={transcript} timeline={conversationTimeline} />
+              <RecapTab mode={meetingMode} transcript={transcript} timeline={conversationTimeline} clientId={clientId} clientName={investorName} onClose={onClose} />
             </motion.div>
           )}
           {activeTab === 'summary' && (

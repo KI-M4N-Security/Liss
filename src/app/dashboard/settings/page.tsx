@@ -2,38 +2,22 @@
 
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Key, Save, Check, RefreshCw, Zap, Info, Briefcase } from 'lucide-react'
+import { Key, Save, Check, RefreshCw, Zap, Info, Briefcase, Cpu, Cloud } from 'lucide-react'
 import { loadBusinessProfile, saveBusinessProfile, DEFAULT_BUSINESS_PROFILE, type BusinessProfile } from '@/lib/businessProfile'
+import { loadLLMSettings, LLM_STORAGE_KEY, type LLMSettings, type ProviderId } from '@/lib/llmClient'
 
-interface LLMConfig {
-  provider: string
-  model: string
-  apiKey: string
-}
+type LLMConfig = LLMSettings
 
-const presetModels = [
-  { provider: 'openrouter', model: 'openrouter/free', label: 'Auto (Best Free)' },
-  { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (Free)' },
-  { provider: 'openrouter', model: 'deepseek/deepseek-v4-flash:free', label: 'DeepSeek V4 Flash (Free)' },
-  { provider: 'openrouter', model: 'qwen/qwen3-coder:free', label: 'Qwen 3 Coder (Free)' },
+const presetModels: { provider: ProviderId; model: string; label: string; note: string }[] = [
+  { provider: 'ollama', model: 'nemotron-3-nano:4b', label: 'Nemotron 3 Nano 4B', note: 'Local (W:) · privado y gratis' },
+  { provider: 'ollama', model: 'llama3.2:latest', label: 'Llama 3.2', note: 'Local · ligero' },
+  { provider: 'openrouter', model: 'openrouter/free', label: 'Auto (mejor gratis)', note: 'OpenRouter · nube' },
+  { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B', note: 'OpenRouter · nube' },
+  { provider: 'openrouter', model: 'deepseek/deepseek-v4-flash:free', label: 'DeepSeek V4 Flash', note: 'OpenRouter · nube' },
 ]
 
 export default function SettingsPage() {
-  const [config, setConfig] = useState<LLMConfig>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('liss-llm-config')
-      if (saved) {
-        try {
-          return JSON.parse(saved) as LLMConfig
-        } catch {}
-      }
-    }
-    return {
-      provider: 'openrouter',
-      model: 'openrouter/free',
-      apiKey: '',
-    }
-  })
+  const [config, setConfig] = useState<LLMConfig>(() => loadLLMSettings())
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<string | null>(null)
@@ -41,7 +25,7 @@ export default function SettingsPage() {
   const [bizSaved, setBizSaved] = useState(false)
 
   function handleSave() {
-    localStorage.setItem('liss-llm-config', JSON.stringify(config))
+    localStorage.setItem(LLM_STORAGE_KEY, JSON.stringify(config))
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }
@@ -60,16 +44,17 @@ export default function SettingsPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': config.apiKey,
+          'x-provider': config.provider,
           'x-model': config.model,
+          ...(config.apiKey ? { 'x-api-key': config.apiKey } : {}),
         },
         body: JSON.stringify({ action: 'test', config }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        setTestResult('Connection successful!')
+        setTestResult(`Conexión correcta · ${data.provider === 'ollama' ? 'local' : 'OpenRouter'} · ${data.model}`)
       } else {
-        const err = await res.text()
-        setTestResult(`Error: ${err}`)
+        setTestResult(`Error: ${data.error || res.status}`)
       }
     } catch (err: unknown) {
       setTestResult(`Error: ${err instanceof Error ? err.message : 'Unknown error'}`)
@@ -90,17 +75,27 @@ export default function SettingsPage() {
             <Zap className="w-5 h-5 text-gold" />
           </div>
           <div>
-            <h2 className="font-semibold">LLM Provider</h2>
+            <h2 className="font-semibold">Modelo de IA</h2>
             <p className="text-sm text-muted-foreground">
-              Choose the AI model that powers Liss. Free models available via OpenRouter.
+              Local (Ollama en tu equipo) o en la nube (OpenRouter). Si el local falla y hay key de OpenRouter, Liss cambia sola.
             </p>
           </div>
         </div>
 
+        <div className="grid grid-cols-2 gap-2">
+          {([['ollama', 'Local (Ollama)', Cpu], ['openrouter', 'Nube (OpenRouter)', Cloud]] as const).map(([id, label, Icon]) => (
+            <button key={id}
+              onClick={() => setConfig({ ...config, provider: id, model: id === 'ollama' ? 'nemotron-3-nano:4b' : 'openrouter/free' })}
+              className={`glass-card rounded-xl p-3 text-sm flex items-center gap-2 border transition ${config.provider === id ? 'border-gold/40 bg-gold/5 text-gold' : 'border-transparent hover:bg-white/[0.03]'}`}>
+              <Icon className="w-4 h-4" /> {label}
+            </button>
+          ))}
+        </div>
+
         <div>
-          <label className="block text-sm text-muted-foreground mb-2">Quick Select</label>
+          <label className="block text-sm text-muted-foreground mb-2">Modelos</label>
           <div className="grid grid-cols-2 gap-2">
-            {presetModels.map((preset) => (
+            {presetModels.filter((p) => p.provider === config.provider).map((preset) => (
               <button
                 key={preset.model}
                 onClick={() => setConfig({ ...config, provider: preset.provider, model: preset.model })}
@@ -111,7 +106,7 @@ export default function SettingsPage() {
                 }`}
               >
                 <p className="font-medium">{preset.label}</p>
-                <p className="text-xs text-muted-foreground/60 mt-0.5">{preset.provider}</p>
+                <p className="text-xs text-muted-foreground/60 mt-0.5">{preset.note}</p>
               </button>
             ))}
           </div>
@@ -119,7 +114,9 @@ export default function SettingsPage() {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm text-muted-foreground mb-2">API Key</label>
+            <label className="block text-sm text-muted-foreground mb-2">
+              API key de OpenRouter {config.provider === 'ollama' && <span className="text-muted-foreground/60">(opcional: respaldo si el local falla)</span>}
+            </label>
             <div className="relative">
               <Key className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <input
@@ -131,12 +128,12 @@ export default function SettingsPage() {
               />
             </div>
             <p className="text-xs text-muted-foreground/60 mt-1.5">
-              Get a free API key at openrouter.ai/keys. Your key is stored locally in your browser.
+              Se guarda solo en este navegador. Sin key, el servidor usa OPENROUTER_API_KEY si existe.
             </p>
           </div>
 
           <div>
-            <label className="block text-sm text-muted-foreground mb-2">Model</label>
+            <label className="block text-sm text-muted-foreground mb-2">Modelo</label>
             <input
               type="text"
               value={config.model}
@@ -154,21 +151,21 @@ export default function SettingsPage() {
           >
             {saved ? (
               <>
-                <Check className="w-4 h-4" /> Saved
+                <Check className="w-4 h-4" /> Guardado
               </>
             ) : (
               <>
-                <Save className="w-4 h-4" /> Save Config
+                <Save className="w-4 h-4" /> Guardar
               </>
             )}
           </button>
           <button
             onClick={handleTest}
-            disabled={testing || !config.apiKey}
+            disabled={testing || (config.provider === 'openrouter' && !config.apiKey)}
             className="glass-card text-sm px-5 py-2.5 rounded-xl hover:bg-white/[0.04] transition flex items-center gap-2 disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${testing ? 'animate-spin' : ''}`} />
-            Test Connection
+            Probar conexión
           </button>
         </div>
 
@@ -177,7 +174,7 @@ export default function SettingsPage() {
             initial={{ opacity: 0, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
             className={`p-3 rounded-xl text-sm ${
-              testResult.includes('successful')
+              testResult.startsWith('Conexión correcta')
                 ? 'bg-green-500/10 text-green-400 border border-green-500/20'
                 : 'bg-destructive/10 text-destructive border border-destructive/20'
             }`}
@@ -263,8 +260,8 @@ export default function SettingsPage() {
           <div>
             <h3 className="font-semibold mb-1">Sobre Liss</h3>
             <div className="text-sm text-muted-foreground space-y-1">
-              <p>Copiloto de ventas &mdash; modos Validar / Brief / Cierre</p>
-              <p>Stack: Next.js 16, Supabase, OpenRouter, Deepgram, Tailwind v4</p>
+              <p>Copiloto de ventas &mdash; Cualificación (3D) / Brief / Propuesta</p>
+              <p>Stack: Next.js 16, Supabase, Ollama u OpenRouter, Deepgram, Tailwind v4</p>
             </div>
           </div>
         </div>

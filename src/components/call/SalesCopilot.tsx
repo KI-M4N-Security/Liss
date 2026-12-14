@@ -1,12 +1,15 @@
 'use client'
 
 import { motion } from 'framer-motion'
+import Link from 'next/link'
 import {
   Filter, ClipboardList, Handshake, TrendingUp,
-  Check, ArrowRight, Compass, Target, Link2,
+  Check, ArrowRight, Compass, Target, Link2, UserRound, ScrollText,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { VISIBLE_MODES, type MeetingMode, type MeetingModeId } from '@/lib/modes'
+import { CALL_PHASES } from '@/lib/salesMethod'
+import type { Client } from '@/stores/clientStore'
 
 const ICONS: Record<string, LucideIcon> = {
   Filter, ClipboardList, Handshake, TrendingUp,
@@ -25,6 +28,7 @@ export function ModeSelector({
   businessType, onBusinessType,
   previewUrl, onPreviewUrl,
   onStart, onManual,
+  clients, clientId, onClient,
 }: {
   mode: MeetingModeId
   onModeChange: (m: MeetingModeId) => void
@@ -36,8 +40,12 @@ export function ModeSelector({
   onPreviewUrl: (v: string) => void
   onStart: () => void
   onManual: () => void
+  clients: Client[]
+  clientId: string | null
+  onClient: (id: string | null) => void
 }) {
   const active = VISIBLE_MODES.find((m) => m.id === mode) || VISIBLE_MODES[0]
+  const client = clients.find((c) => c.id === clientId)
 
   return (
     <div className="space-y-5">
@@ -65,6 +73,7 @@ export function ModeSelector({
                   {selected && <Check className="w-3.5 h-3.5 text-gold" />}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{m.tagline}</p>
+                {m.rule && <p className="text-[11px] text-gold/80 mt-2 leading-relaxed">{m.rule}</p>}
               </button>
             )
           })}
@@ -72,6 +81,32 @@ export function ModeSelector({
       </div>
 
       <div className="glass-card rounded-2xl p-5 border-gold/10 space-y-4">
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 flex items-center gap-1.5">
+            <UserRound className="w-3 h-3" /> Cliente
+          </label>
+          <div className="flex gap-2">
+            <select
+              value={clientId || ''}
+              onChange={(e) => onClient(e.target.value || null)}
+              className="flex-1 bg-white/5 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-gold/50"
+            >
+              <option value="" className="bg-background">— Sin ficha (escribir a mano) —</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id} className="bg-background">
+                  {c.name || 'Sin nombre'}{c.sector ? ` · ${c.sector}` : ''}
+                </option>
+              ))}
+            </select>
+            <Link
+              href={clientId ? `/dashboard/clients?id=${clientId}` : '/dashboard/clients'}
+              className="glass-card text-xs px-3 rounded-xl hover:bg-white/[0.04] transition flex items-center gap-1.5"
+            >
+              <ScrollText className="w-3.5 h-3.5 text-gold" /> {clientId ? 'Ficha' : 'Clientes'}
+            </Link>
+          </div>
+        </div>
+
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">Negocio / Cliente</label>
@@ -103,6 +138,8 @@ export function ModeSelector({
             className="w-full bg-white/5 border border-border rounded-xl px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50"
           />
         </div>
+
+        {client?.prep && <PrepCheatSheet client={client} />}
 
         <div className="flex items-center gap-3 pt-1">
           <button
@@ -154,10 +191,20 @@ export function ObjectiveTracker({ mode, covered }: { mode: MeetingMode; covered
       </div>
 
       <div className="space-y-1.5">
-        {mode.objectives.map((o) => {
+        {mode.objectives.map((o, i) => {
           const ok = covered.includes(o.id)
+          const prev = mode.objectives[i - 1]
+          const phaseHeader = o.phase && o.phase !== prev?.phase && (mode.phases?.length || 0) > 1
+            ? CALL_PHASES.find((p) => p.id === o.phase)
+            : undefined
           return (
-            <div key={o.id} className="flex items-start gap-2.5" title={o.hint}>
+            <div key={o.id}>
+            {phaseHeader && (
+              <p className={`text-[10px] uppercase tracking-wider text-muted-foreground/50 ${i > 0 ? 'pt-2' : ''} pb-1`}>
+                {phaseHeader.label}
+              </p>
+            )}
+            <div className="flex items-start gap-2.5" title={o.hint}>
               <div className={`w-4 h-4 rounded-full border flex items-center justify-center flex-shrink-0 mt-0.5 transition ${
                 ok ? 'bg-gold border-gold' : 'border-border'
               }`}>
@@ -166,6 +213,7 @@ export function ObjectiveTracker({ mode, covered }: { mode: MeetingMode; covered
               <span className={`text-xs leading-relaxed ${ok ? 'text-muted-foreground/50 line-through' : 'text-foreground'}`}>
                 {o.label}
               </span>
+            </div>
             </div>
           )
         })}
@@ -191,5 +239,43 @@ export function NextMoveCard({ move }: { move: string }) {
       </div>
       <p className="text-sm font-medium leading-relaxed">{move}</p>
     </motion.div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Prepared cheat sheet for the selected client (from /dashboard/clients → "Preparar")
+// ---------------------------------------------------------------------------
+export function PrepCheatSheet({ client, compact = false }: { client: Client; compact?: boolean }) {
+  const prep = client.prep
+  if (!prep) return null
+  return (
+    <div className="rounded-xl border border-gold/20 bg-gold/[0.03] p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <ScrollText className="w-3.5 h-3.5 text-gold" />
+        <span className="text-[10px] font-bold text-gold uppercase tracking-wider">Chuleta · {client.name}</span>
+      </div>
+      {prep.opener && !compact && (
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Apertura</p>
+          <p className="text-sm leading-relaxed">{prep.opener}</p>
+        </div>
+      )}
+      {prep.questions.length > 0 && (
+        <div>
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-1">Preguntas clave</p>
+          <ol className="space-y-1.5">
+            {prep.questions.slice(0, compact ? 5 : 9).map((q, i) => (
+              <li key={i} className="text-xs leading-relaxed flex gap-2">
+                <span className="text-gold font-semibold">{i + 1}.</span>
+                <span>{q.q}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {!compact && prep.avoid.length > 0 && (
+        <p className="text-[11px] text-red-300/80">No decir: {prep.avoid.join(' · ')}</p>
+      )}
+    </div>
   )
 }

@@ -15,64 +15,30 @@ import {
   buildSalesAnswerPrompt,
   buildCoveragePrompt,
   buildNextMovePrompt,
-  buildScorecardPrompt,
+  buildThreeDRecapPrompt,
+  buildCoachPrompt,
+  buildClientPrepPrompt,
+  type SalesContext,
   buildBriefPrompt,
   buildProposalPrompt,
   buildSalesFollowUpPrompt,
 } from '@/lib/prompts'
 
-const OPENROUTER_BASE = 'https://openrouter.ai/api/v1'
+import {
+  chatComplete,
+  configProblem,
+  resolveLLMConfig,
+  safeJsonParse,
+  type LLMConfig,
+} from '@/lib/llmServer'
+import { normalizeThreeD } from '@/lib/salesMethod'
 
-async function callLLM(messages: { role: string; content: string }[], apiKey: string, model: string) {
-  const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://liss.app',
-      'X-Title': 'Liss',
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      max_tokens: 2048,
-      temperature: 0.7,
-    }),
-  })
-
-  if (!res.ok) {
-    const err = await res.text()
-    throw new Error(`LLM error: ${err}`)
-  }
-
-  const data = await res.json()
-  const content = data.choices?.[0]?.message?.content
-  if (!content) {
-    throw new Error(`OpenRouter returned unexpected response: ${JSON.stringify(data).slice(0, 200)}`)
-  }
-  return content
+function clip(v: unknown, max: number): string {
+  return typeof v === 'string' ? v.slice(0, max) : ''
 }
 
-// LLMs often wrap JSON in ```fences``` or add prose. Extract and parse the first JSON value robustly.
-function safeJsonParse<T = unknown>(raw: string): T | null {
-  if (!raw) return null
-  let s = raw.trim()
-  // strip code fences
-  s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim()
-  try {
-    return JSON.parse(s) as T
-  } catch {
-    // find first balanced-looking object or array
-    const match = s.match(/\{[\s\S]*\}/) || s.match(/\[[\s\S]*\]/)
-    if (match) {
-      try {
-        return JSON.parse(match[0]) as T
-      } catch {
-        return null
-      }
-    }
-    return null
-  }
+function strList(v: unknown, maxItems: number, maxLen = 200): string[] {
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, maxItems).map((x: string) => x.slice(0, maxLen)) : []
 }
 
 interface EvidenceContext {
@@ -86,40 +52,99 @@ interface ChunkContextRow {
   } | null
 }
 
-function getConfig(req: NextRequest) {
-  const apiKey = req.headers.get('x-api-key') || process.env.OPENROUTER_API_KEY || ''
-  const model = req.headers.get('x-model') || 'openrouter/free'
-  return { apiKey, model }
-}
-
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { apiKey, model } = getConfig(req)
     const { action } = body
     const accessToken = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
 
-    // Sales context: meeting mode + persistent business profile.
+    // LLM: OpenRouter or local Ollama (Nemotron), resolved per request.
+    const testOverride: Partial<LLMConfig> | undefined =
+      action === 'test' && body.config
+        ? { provider: body.config.provider, apiKey: body.config.apiKey, model: body.config.model }
+        : undefined
+    const llmConfig = resolveLLMConfig(req, testOverride)
+    const apiKey = llmConfig.apiKey
+    type Msg = { role: 'system' | 'user' | 'assistant'; content: string }
+    const callLLM = (messages: Msg[], opts?: { json?: boolean; maxTokens?: number; temperature?: number }) =>
+      chatComplete(llmConfig, messages, opts)
+
+    // Sales context: meeting mode + persistent business profile + catalog + client dossier.
     const mode = getMode(body.mode)
     const bizProfile = decodeBusinessHeader(req.headers.get('x-business')) || DEFAULT_BUSINESS_PROFILE
-    const businessPrompt = profileToPrompt(bizProfile)
+    const salesCtx: SalesContext = {
+      businessPrompt: profileToPrompt(bizProfile),
+      solutionsPrompt: clip(body.ctx?.solutions, 6000),
+      clientPrompt: clip(body.ctx?.client, 3000),
+    }
+    const businessPrompt = [salesCtx.businessPrompt, salesCtx.solutionsPrompt, salesCtx.clientPrompt].filter(Boolean).join('\n\n')
     const isSales = mode.recapType !== 'investor'
 
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'No API key configured. Add your OpenRouter key in Settings.' },
-        { status: 400 }
-      )
+    const problem = configProblem(llmConfig)
+    if (problem) {
+      return NextResponse.json({ error: problem }, { status: 400 })
     }
 
     switch (action) {
       case 'test': {
-        await callLLM(
-          [{ role: 'user', content: 'Reply with just: ok' }],
-          body.config?.apiKey || apiKey,
-          body.config?.model || model
-        )
-        return NextResponse.json({ ok: true })
+        const reply = await callLLM([{ role: 'user', content: 'Reply with just: ok' }], { maxTokens: 20 })
+        return NextResponse.json({ ok: true, provider: llmConfig.provider, model: llmConfig.model, reply: reply.slice(0, 40) })
+      }
+
+      case 'coach': {
+        // Unified live coach tick: phase, checkpoints, 3D, questions, mirroring, solution, next move.
+        const { transcript, franTalkPct, minutes } = body
+        if (!isSales || !transcript || !String(transcript).trim()) return NextResponse.json({ empty: true })
+        const prompt = buildCoachPrompt(mode, String(transcript), salesCtx, {
+          franTalkPct: typeof franTalkPct === 'number' ? Math.round(franTalkPct) : null,
+          minutes: Math.max(0, Math.round(Number(minutes) || 0)),
+        })
+        const response = await callLLM([{ role: 'user', content: prompt }], { json: true, maxTokens: 900, temperature: 0.3 })
+        const p = safeJsonParse<Record<string, unknown>>(response) || {}
+        const validIds = new Set(mode.objectives.map((o) => o.id))
+        const sol = (p.solution && typeof p.solution === 'object' ? p.solution : {}) as Record<string, unknown>
+        const questions = Array.isArray(p.questions)
+          ? (p.questions as Record<string, unknown>[])
+              .filter((q) => q && typeof q.q === 'string' && q.q.trim())
+              .slice(0, 3)
+              .map((q) => ({ q: clip(q.q, 200), why: clip(q.why, 120), target: clip(q.target, 20) || 'contexto' }))
+          : []
+        return NextResponse.json({
+          phase: ['f1', 'f2', 'f3', 'f4'].includes(String(p.phase)) ? p.phase : null,
+          covered: strList(p.covered, 20, 40).filter((id) => validIds.has(id)),
+          threeD: normalizeThreeD(p.threeD),
+          questions,
+          reinforce: strList(p.reinforce, 2),
+          mirror: strList(p.mirror, 6, 80),
+          solution: { id: clip(sol.id, 60), fit: Math.max(0, Math.min(100, Number(sol.fit) || 0)), why: clip(sol.why, 200) },
+          alert: clip(p.alert, 200),
+          move: clip(p.move, 200),
+          franTalk: Number.isFinite(Number(p.franTalk)) ? Math.max(0, Math.min(100, Math.round(Number(p.franTalk)))) : null,
+        })
+      }
+
+      case 'prep_client': {
+        // Dossier → opener, 7 striking questions, 3D hypothesis, best-fit solution.
+        const response = await callLLM([{ role: 'user', content: buildClientPrepPrompt(mode, salesCtx) }], { json: true, maxTokens: 1400, temperature: 0.5 })
+        const p = safeJsonParse<Record<string, unknown>>(response)
+        if (!p) return NextResponse.json({ error: 'La IA no devolvió una preparación válida. Inténtalo de nuevo.' }, { status: 502 })
+        const hyp = (p.hypothesis && typeof p.hypothesis === 'object' ? p.hypothesis : {}) as Record<string, unknown>
+        return NextResponse.json({
+          fitSolutionId: clip(p.fitSolutionId, 60),
+          fitWhy: clip(p.fitWhy, 300),
+          hypothesis: { dolor: clip(hyp.dolor, 300), dinero: clip(hyp.dinero, 300), deseo: clip(hyp.deseo, 300) },
+          opener: clip(p.opener, 500),
+          questions: Array.isArray(p.questions)
+            ? (p.questions as Record<string, unknown>[])
+                .filter((q) => q && typeof q.q === 'string')
+                .slice(0, 9)
+                .map((q) => ({ q: clip(q.q, 240), why: clip(q.why, 160), target: clip(q.target, 20) || 'contexto' }))
+            : [],
+          reinforce: strList(p.reinforce, 4),
+          avoid: strList(p.avoid, 4),
+          valueProof: clip(p.valueProof, 300),
+          generatedAt: new Date().toISOString(),
+        })
       }
 
       case 'detect': {
@@ -127,7 +152,7 @@ export async function POST(req: NextRequest) {
 
         if (isSales) {
           const prompt = buildSalesDetectionPrompt(mode, text)
-          const response = await callLLM([{ role: 'user', content: prompt }], apiKey, model)
+          const response = await callLLM([{ role: 'user', content: prompt }], { json: true, maxTokens: 200, temperature: 0.2 })
           const parsed = safeJsonParse<{ detected?: boolean; type?: string; text?: string; category?: string }>(response)
           if (parsed && parsed.detected) {
             return NextResponse.json({
@@ -142,7 +167,7 @@ export async function POST(req: NextRequest) {
         }
 
         const prompt = buildQuestionDetectionPrompt(text)
-        const response = await callLLM([{ role: 'user', content: prompt }], apiKey, model)
+        const response = await callLLM([{ role: 'user', content: prompt }])
         const parsed = safeJsonParse(response)
         return NextResponse.json(parsed ?? { question: false })
       }
@@ -164,7 +189,7 @@ export async function POST(req: NextRequest) {
         const prompt = isSales
           ? buildSalesAnswerPrompt(mode, question, category || 'otro', contextChunks, businessPrompt, itemType || 'question')
           : buildAnswerPrompt(question, category || 'other', contextChunks)
-        const response = await callLLM([{ role: 'user', content: prompt }], apiKey, model)
+        const response = await callLLM([{ role: 'user', content: prompt }])
 
         const sections: string[] = response.split(/\n(?=SHORT_ANSWER:|STRONG_ANSWER:|FOLLOW_UP:|RED_FLAGS:|KEY_EVIDENCE:)/)
 
@@ -195,7 +220,7 @@ export async function POST(req: NextRequest) {
         const { transcript } = body
         if (!transcript || !isSales) return NextResponse.json({ covered: [] })
         const prompt = buildCoveragePrompt(mode, transcript)
-        const response = await callLLM([{ role: 'user', content: prompt }], apiKey, model)
+        const response = await callLLM([{ role: 'user', content: prompt }], { json: true, maxTokens: 200, temperature: 0.2 })
         const parsed = safeJsonParse<{ covered?: string[] }>(response)
         return NextResponse.json({ covered: Array.isArray(parsed?.covered) ? parsed!.covered : [] })
       }
@@ -203,7 +228,7 @@ export async function POST(req: NextRequest) {
       case 'next_move': {
         const { transcript, pending } = body
         const prompt = buildNextMovePrompt(mode, transcript || '', Array.isArray(pending) ? pending : [], businessPrompt)
-        const response = await callLLM([{ role: 'user', content: prompt }], apiKey, model)
+        const response = await callLLM([{ role: 'user', content: prompt }], { maxTokens: 80 })
         return NextResponse.json({ move: (response || '').trim().replace(/^["']|["']$/g, '') })
       }
 
@@ -211,15 +236,37 @@ export async function POST(req: NextRequest) {
         // Mode-specific after-meeting artifact.
         const { transcript } = body
         if (mode.recapType === 'scorecard') {
-          const response = await callLLM([{ role: 'user', content: buildScorecardPrompt(mode, transcript || '', businessPrompt) }], apiKey, model)
-          return NextResponse.json({ type: 'scorecard', data: safeJsonParse(response) ?? {} })
+          // Qualification → the 3D verdict (Dolor, Dinero, Deseo) + best solution + client vocabulary.
+          const response = await callLLM([{ role: 'user', content: buildThreeDRecapPrompt(mode, transcript || '', salesCtx) }], { json: true, maxTokens: 1500, temperature: 0.3 })
+          const p = safeJsonParse<Record<string, unknown>>(response) || {}
+          const sol = (p.solution && typeof p.solution === 'object' ? p.solution : {}) as Record<string, unknown>
+          const threeD = normalizeThreeD(p.threeD)
+          const ready = threeD.dolor.level >= 2 && threeD.dinero.level >= 2 && threeD.deseo.level >= 2
+          const rawVerdict = String(p.verdict || '').toUpperCase()
+          return NextResponse.json({
+            type: 'threed',
+            data: {
+              threeD,
+              // The rule decides, not the model's mood: all 3D ≥ 2 → proposal.
+              verdict: ready ? 'PROPUESTA' : rawVerdict === 'DESCARTAR' ? 'DESCARTAR' : 'NUTRIR',
+              reasons: strList(p.reasons, 3, 300),
+              situationA: clip(p.situationA, 300),
+              situationB: clip(p.situationB, 300),
+              solution: { id: clip(sol.id, 60), why: clip(sol.why, 400), angle: clip(sol.angle, 500) },
+              vocabulary: strList(p.vocabulary, 10, 80),
+              decisores: clip(p.decisores, 300),
+              objections: strList(p.objections, 5, 200),
+              nextStep: clip(p.nextStep, 300),
+              followUpMessage: clip(p.followUpMessage, 1200),
+            },
+          })
         }
         if (mode.recapType === 'brief') {
-          const response = await callLLM([{ role: 'user', content: buildBriefPrompt(mode, transcript || '', businessPrompt) }], apiKey, model)
+          const response = await callLLM([{ role: 'user', content: buildBriefPrompt(mode, transcript || '', businessPrompt) }], { json: true, maxTokens: 1500 })
           return NextResponse.json({ type: 'brief', data: safeJsonParse(response) ?? {} })
         }
         // proposal (cierre) — default sales recap
-        const response = await callLLM([{ role: 'user', content: buildProposalPrompt(mode, transcript || '', businessPrompt) }], apiKey, model)
+        const response = await callLLM([{ role: 'user', content: buildProposalPrompt(mode, transcript || '', businessPrompt) }], { json: true, maxTokens: 1500 })
         return NextResponse.json({ type: 'proposal', data: safeJsonParse(response) ?? {} })
       }
 
@@ -238,10 +285,7 @@ Provide constructive, specific feedback. Focus on:
 Be direct and actionable. Keep feedback under 150 words.`
 
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
 
         return NextResponse.json({ feedback: response })
       }
@@ -252,10 +296,7 @@ Be direct and actionable. Keep feedback under 150 words.`
           ? buildSalesFollowUpPrompt(mode, summary || questions || '', businessPrompt)
           : buildFollowUpPrompt(questions, investor_name || 'the investor', investor_firm || '')
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
         return NextResponse.json({ email: response })
       }
 
@@ -263,10 +304,7 @@ Be direct and actionable. Keep feedback under 150 words.`
         const { questions } = body
         const prompt = buildImprovementsPrompt(questions || '')
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
         return NextResponse.json({ improvements: response })
       }
 
@@ -291,10 +329,7 @@ Be direct and actionable. Keep feedback under 150 words.`
 
         const prompt = buildPrepQuestionsPrompt(context || 'No documents uploaded yet.', company_stage || 'early-stage')
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
 
         const parsed = safeJsonParse(response)
         if (parsed) return NextResponse.json({ questions: parsed })
@@ -314,10 +349,7 @@ Be direct and actionable. Keep feedback under 150 words.`
         const { questions, transcript } = body
         const prompt = buildCallSummaryPrompt(questions || '', transcript || '')
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
 
         const parsed = safeJsonParse(response)
         if (parsed) return NextResponse.json(parsed)
@@ -356,10 +388,7 @@ Be direct and actionable. Keep feedback under 150 words.`
           context || 'No documents uploaded yet.'
         )
         const response = await callLLM(
-          [{ role: 'user', content: prompt }],
-          apiKey,
-          model
-        )
+          [{ role: 'user', content: prompt }])
 
         const parsed = safeJsonParse(response)
         if (parsed) return NextResponse.json(parsed)

@@ -102,3 +102,38 @@ real multi-language beyond ES/EN, touching the live Supabase data. Build stays o
 - Offer = €450 setup + €49/mo for restaurants; Paradax SaaS priced per-agency (left configurable in Business Profile).
 - In-person/phone is the dominant modality; remote/tab-audio is the exception.
 - Keeping the investor mode around costs nothing and may be reused, so it stays (hidden).
+
+## 8. v2 "superpowers" — the method becomes the engine
+
+Source: Fran's own sales-call method (4 phases) + the 3D rule. Encoded once in `src/lib/salesMethod.ts`;
+prompts, live UI and recap all read from it.
+
+**Two calls, two jobs.**
+| | Cualificación | Propuesta |
+|---|---|---|
+| Phases | F1 Conexión + marco → F2 Contexto + dolor → F3 Pintar el mañana → cierre hacia propuesta | F4 Presentar la solución |
+| Fran talks | ~10-20% (only to ask) | ~70-90% (authority) |
+| Liss shows | the next precise question, 3D filling with literal quotes, "síes" chain, talk meter | lines to say in *their* words, price-then-silence, "¿es el dinero o algo más?" |
+| Ends with | budget asked/range confirmed + proposal meeting with all decision makers | yes + clear next steps (invoice, contract, payment, start) |
+
+**The 3D rule.** Dolor, Dinero, Deseo, each 0-3 (sin datos / indicio / claro / confirmado con sus palabras o una
+cifra), each with the client's literal evidence and what is still missing. All three ≥ 2 → verdict PROPUESTA.
+The rule decides the verdict server-side, not the model's mood.
+
+**One coach tick.** Every ~20 s (and after each detection or typed note) one structured LLM call returns phase,
+checkpoints, 3D, up to 3 questions, reinforce points, mirror terms, solution match, an alert when Fran breaks the
+method, the next move and a talk estimate. One call instead of several keeps it viable on a local 4B model.
+
+**Mirroring.** Every tick harvests the client's literal expressions; they accumulate in the call and in the client
+dossier, are emphasized in F4 / the proposal call, and the follow-up message is written with them.
+
+**Know the client before the call.** Calendly booking questions categorize each client (sector, stack, size, pain,
+decisor, urgency, volume). The dossier + catalog → "Preparar": opener with the frame, 7 striking questions in method
+order, 3D hypothesis, likely solution, what to reinforce, what never to say, the one proof to show.
+
+**Know every solution.** The catalog (web local; Paradax Essential / Pro fundador / Bespoke; editable) carries pains,
+outcomes, real proof, when not to offer, what not to say and the usual gateway step, so Liss matches by pain and desire,
+not by product.
+
+**Local model.** Ollama/Nemotron behind an env-only base URL, thinking disabled, JSON mode, automatic OpenRouter fallback.
+Hardware note: Nemotron 3 Nano 4B needs ~2.5 GB free; on a 16 GB machine running Docker/WSL it won't load.

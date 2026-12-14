@@ -12,6 +12,7 @@ async function fallbackWhisper(audioBuffer: Buffer, mimeType: string): Promise<s
   if (!TRANSCRIBE_BASE || !process.env.OPENROUTER_API_KEY) return ''
   const whisperForm = new FormData()
   whisperForm.append('model', 'openai/whisper-1')
+  whisperForm.append('language', (process.env.DEEPGRAM_LANGUAGE || 'es').slice(0, 2))
   whisperForm.append('file', new Blob([new Uint8Array(audioBuffer)], { type: mimeType }), 'chunk.webm')
   const res = await fetch(TRANSCRIBE_BASE, {
     method: 'POST',
@@ -40,8 +41,15 @@ export async function POST(req: NextRequest) {
     const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm'
     const audioBuffer = Buffer.from(await audioFile.arrayBuffer())
 
+    // nova-2 defaults to English; Fran's meetings are in Spanish. Override per request or via env.
+    const requestedLang = String(formData.get('language') || '').trim()
+    const language = /^[a-z]{2}(-[A-Z]{2})?$/.test(requestedLang)
+      ? requestedLang
+      : process.env.DEEPGRAM_LANGUAGE || 'es'
+
     const params = new URLSearchParams({
       model: 'nova-2',
+      language,
       smart_format: 'true',
       punctuate: 'true',
       utterances: 'true',

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, Brain, Phone, ScrollText, FileText, Settings,
-  LogOut, Menu, ChevronLeft, Sparkles
+  LogOut, Menu, ChevronLeft, Sparkles, Users, BookOpen
 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -12,12 +12,14 @@ import { useAuth } from '@/components/providers'
 import { AuthGuard } from '@/components/shared/auth-guard'
 
 const navItems = [
-  { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { href: '/dashboard/brain', icon: Brain, label: 'Founder Brain' },
-  { href: '/dashboard/call', icon: Phone, label: 'Live Call' },
-  { href: '/dashboard/calls', icon: ScrollText, label: 'Call History' },
-  { href: '/dashboard/prep', icon: FileText, label: 'Prep Mode' },
-  { href: '/dashboard/settings', icon: Settings, label: 'Settings' },
+  { href: '/dashboard', icon: LayoutDashboard, label: 'Panel' },
+  { href: '/dashboard/call', icon: Phone, label: 'Reunión en directo' },
+  { href: '/dashboard/clients', icon: Users, label: 'Clientes' },
+  { href: '/dashboard/playbook', icon: BookOpen, label: 'Método' },
+  { href: '/dashboard/brain', icon: Brain, label: 'Documentos' },
+  { href: '/dashboard/calls', icon: ScrollText, label: 'Historial' },
+  { href: '/dashboard/prep', icon: FileText, label: 'Preparar (inversores)' },
+  { href: '/dashboard/settings', icon: Settings, label: 'Ajustes' },
 ]
 
 function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {

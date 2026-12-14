@@ -14,9 +14,15 @@ import { useDualAudioCapture } from '@/hooks/useDualAudioCapture'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
 import { AfterCallPanel } from '@/components/call/AfterCallPanel'
-import { ModeSelector, ObjectiveTracker, NextMoveCard } from '@/components/call/SalesCopilot'
+import { ModeSelector, ObjectiveTracker, NextMoveCard, PrepCheatSheet } from '@/components/call/SalesCopilot'
+import {
+  PhaseRail, TalkMeter, ThreeDPanel, CoachQuestions, CoachAlert, ReinforceCard, MirrorPanel, SolutionMatch,
+} from '@/components/call/LiveCoach'
 import { getMode, categoryLabel, type MeetingMode } from '@/lib/modes'
-import { loadBusinessProfile, encodeBusinessHeader } from '@/lib/businessProfile'
+import { llmHeaders, salesContextPayload } from '@/lib/llmClient'
+import { loadSolutions, type Solution } from '@/lib/solutions'
+import { emptyThreeD, threeDReady, type CallPhaseId } from '@/lib/salesMethod'
+import { useClientStore } from '@/stores/clientStore'
 import type { CallQuestion, QuestionCategory } from '@/types'
 import { toast } from 'sonner'
 
@@ -328,9 +334,10 @@ export default function CallPage() {
   const {
     questions, transcript, investorTranscript, conversationTimeline, callId, investorName, investorFirm,
     mode: modeId, businessName, businessType, previewUrl, coveredObjectives, nextMove,
+    clientId, coach, mirrorTerms, setClientId, setCoach,
     addQuestion, removeQuestion, clearQuestions, addTranscript, addInvestorTranscript, addConversationEntry, clearTranscript, setLive,
     setCallId, setInvestorName, setInvestorFirm, reset,
-    setMode, setBusinessName, setBusinessType, setPreviewUrl, setCoveredObjectives, setNextMove,
+    setMode, setBusinessName, setBusinessType, setPreviewUrl, setCoveredObjectives,
   } = useCallStore()
   const mode: MeetingMode = getMode(modeId)
   const isSales = mode.recapType !== 'investor'
@@ -342,6 +349,17 @@ export default function CallPage() {
   const [callDuration, setCallDuration] = useState<number | null>(null)
   const [showAfterCall, setShowAfterCall] = useState(false)
   const [popupQuestion, setPopupQuestion] = useState<CallQuestion | null>(null)
+  const [coachLoading, setCoachLoading] = useState(false)
+  const [manualSpeaker, setManualSpeaker] = useState<'cliente' | 'fran'>('cliente')
+  const [catalog] = useState<Solution[]>(() => loadSolutions())
+  const clients = useClientStore((s) => s.clients)
+  const updateClient = useClientStore((s) => s.update)
+  const addClientVocabulary = useClientStore((s) => s.addVocabulary)
+  const coachBusyRef = useRef(false)
+  const lastCoachLenRef = useRef(0)
+  const sttFallbackRef = useRef(false)
+  const lastSttErrorRef = useRef(0)
+  const selectedClient = clients.find((c) => c.id === clientId)
 
   const speechRec = useSpeechRecognition()
   const deepgramCap = useDeepgramCapture()
@@ -362,41 +380,50 @@ export default function CallPage() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // While live, keep the objective tracker and next-best-move fresh.
+  // While live, one coach tick keeps phase, checkpoints, 3D, questions and mirroring fresh.
   useEffect(() => {
     if (phase !== 'live' || !isSales) return
     const id = setInterval(() => {
-      void refreshCoverage()
-      void refreshNextMove()
-    }, 25000)
+      void refreshCoach()
+    }, 20000)
     return () => clearInterval(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, isSales, modeId])
 
   async function getRequestHeaders(): Promise<Record<string, string>> {
-    const saved = localStorage.getItem('liss-llm-config')
     const session = await supabase.auth.getSession()
-    let apiKey = ''
-    let model = 'openrouter/free'
-    if (saved) {
-      try {
-        const config = JSON.parse(saved)
-        apiKey = config.apiKey || ''
-        model = config.model || model
-      } catch {}
-    }
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+    return llmHeaders({
       'x-user-id': user?.id || '',
-      'x-model': model,
       ...(session.data.session?.access_token
         ? { Authorization: `Bearer ${session.data.session.access_token}` }
         : {}),
+    })
+  }
+
+  function handleSelectClient(id: string | null) {
+    setClientId(id)
+    const c = id ? useClientStore.getState().clients.find((x) => x.id === id) : undefined
+    if (c) {
+      setBusinessName(c.name)
+      setBusinessType(c.sector)
+      if (c.web) setPreviewUrl(c.web)
+      // a client whose 3D are already clear goes straight to the proposal call
+      if (c.stage === 'propuesta' || threeDReady(c.threeD)) setMode('cierre')
     }
-    if (apiKey) headers['x-api-key'] = apiKey
-    const biz = encodeBusinessHeader(loadBusinessProfile())
-    if (biz) headers['x-business'] = biz
-    return headers
+  }
+
+  /** Fran's share of spoken words, when both sides are captured separately (tab audio). */
+  function franTalkPct(): number | null {
+    const tl = useCallStore.getState().conversationTimeline
+    let fran = 0
+    let client = 0
+    for (const e of tl) {
+      const words = e.text.split(/\s+/).filter(Boolean).length
+      if (e.speaker === 'founder') fran += words
+      else client += words
+    }
+    if (!client || fran + client < 30) return null
+    return Math.round((fran / (fran + client)) * 100)
   }
 
   async function startLive(name = businessName) {
@@ -433,11 +460,9 @@ export default function CallPage() {
         setCallId(data.call.id)
       }
 
-      speechRec.start(
-        (result) => {
-          addTranscript(result.transcript + ' ')
-        },
-      )
+      // Deepgram (Spanish) is the primary STT. The browser recognizer is only a fallback when
+      // Deepgram isn't configured, so the transcript never gets the same words twice.
+      sttFallbackRef.current = false
       await deepgramCap.start(
         (result) => {
           addTranscript(result.text + ' ')
@@ -445,7 +470,29 @@ export default function CallPage() {
           void detectQuestion(result.text)
         },
         (error) => {
-          toast.error(error)
+          if (sttFallbackRef.current) return
+          if (/not configured|401|403|Invalid credentials/i.test(error)) {
+            sttFallbackRef.current = true
+            deepgramCap.stop()
+            try {
+              speechRec.start(undefined, (phrase) => {
+                const text = phrase.trim()
+                if (!text) return
+                addTranscript(text + ' ')
+                addConversationEntry({ speaker: 'founder' as const, text, timestamp: nowMs() })
+                void detectQuestion(text)
+              })
+              toast.message('Deepgram no está configurado: uso el reconocimiento de voz del navegador.')
+            } catch {
+              toast.error('No hay reconocimiento de voz disponible. Usa el modo manual.')
+            }
+            return
+          }
+          // don't spam: at most one STT error toast every 30s
+          if (nowMs() - lastSttErrorRef.current > 30000) {
+            lastSttErrorRef.current = nowMs()
+            toast.error(error)
+          }
         },
       )
       setPhase('live')
@@ -494,6 +541,18 @@ export default function CallPage() {
       }
     }
 
+    // Persist what Liss learned into the client dossier: their words + the 3D so far.
+    const state = useCallStore.getState()
+    if (state.clientId) {
+      if (state.mirrorTerms.length) addClientVocabulary(state.clientId, state.mirrorTerms)
+      const c = useClientStore.getState().clients.find((x) => x.id === state.clientId)
+      const patch: Record<string, unknown> = {}
+      if (state.coach && isSales && modeId === 'validar') patch.threeD = state.coach.threeD
+      if (state.coach?.solution.id) patch.recommendedSolutionId = state.coach.solution.id
+      if (c && c.stage === 'nuevo') patch.stage = 'cualificacion'
+      if (Object.keys(patch).length) updateClient(state.clientId, patch)
+    }
+
     setCallDuration(duration)
     setPhase('idle')
     setLive(false)
@@ -506,38 +565,56 @@ export default function CallPage() {
     return useCallStore.getState().transcript
   }
 
-  async function refreshCoverage() {
+  async function refreshCoach(force = false) {
     if (!isSales) return
     const text = conversationText()
     if (!text.trim()) return
+    // skip if nothing new was said, and never overlap (a local model may take a few seconds)
+    if (!force && text.length === lastCoachLenRef.current) return
+    if (coachBusyRef.current) return
+    coachBusyRef.current = true
+    setCoachLoading(true)
+    lastCoachLenRef.current = text.length
     try {
+      const measured = franTalkPct()
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: await getRequestHeaders(),
-        body: JSON.stringify({ action: 'coverage', mode: modeId, transcript: text }),
+        body: JSON.stringify({
+          action: 'coach',
+          mode: modeId,
+          transcript: text,
+          franTalkPct: measured,
+          minutes: startTime ? Math.floor((nowMs() - startTime) / 60000) : 0,
+          ctx: salesContextPayload(useCallStore.getState().clientId),
+        }),
       })
       if (!res.ok) return
       const data = await res.json()
-      if (Array.isArray(data.covered)) setCoveredObjectives(data.covered)
-    } catch {}
-  }
-
-  async function refreshNextMove() {
-    if (!isSales) return
-    const text = conversationText()
-    if (!text.trim()) return
-    const covered = useCallStore.getState().coveredObjectives
-    const pending = mode.objectives.filter((o) => !covered.includes(o.id)).map((o) => o.label)
-    try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: await getRequestHeaders(),
-        body: JSON.stringify({ action: 'next_move', mode: modeId, transcript: text, pending }),
+      if (data.empty) return
+      if (Array.isArray(data.covered)) {
+        // checkpoints only ever get ticked, never un-ticked, during a call
+        const prev = useCallStore.getState().coveredObjectives
+        setCoveredObjectives(Array.from(new Set([...prev, ...data.covered])))
+      }
+      setCoach({
+        phase: (data.phase as CallPhaseId) || null,
+        threeD: data.threeD || emptyThreeD(),
+        questions: data.questions || [],
+        reinforce: data.reinforce || [],
+        mirror: data.mirror || [],
+        solution: data.solution || { id: '', fit: 0, why: '' },
+        alert: data.alert || '',
+        move: data.move || '',
+        franTalk: measured ?? (typeof data.franTalk === 'number' ? data.franTalk : null),
+        updatedAt: nowMs(),
       })
-      if (!res.ok) return
-      const data = await res.json()
-      if (data.move) setNextMove(data.move)
-    } catch {}
+    } catch {
+      // keep the last coach state on network/model errors
+    } finally {
+      coachBusyRef.current = false
+      setCoachLoading(false)
+    }
   }
 
   async function detectQuestion(text: string) {
@@ -588,6 +665,7 @@ export default function CallPage() {
           headers: await getRequestHeaders(),
           body: JSON.stringify({
             action: 'answer',
+            ctx: salesContextPayload(useCallStore.getState().clientId),
             question: data.text,
             category: data.category,
             itemType: data.type,
@@ -618,8 +696,7 @@ export default function CallPage() {
 
         addQuestion(question)
         setPopupQuestion(question)
-        void refreshCoverage()
-        void refreshNextMove()
+        if (isSales) void refreshCoach(true)
 
         if (currentCallId) {
           try {
@@ -645,9 +722,19 @@ export default function CallPage() {
   }
 
   async function handleManualSubmit() {
-    if (!manualInput.trim()) return
+    const typed = manualInput.trim()
+    if (!typed) return
+    // Typed notes feed the conversation too, so the coach (phase, 3D, questions) works in person.
+    if (manualSpeaker === 'fran') {
+      addTranscript(`Fran: ${typed}\n`)
+      addConversationEntry({ speaker: 'founder', text: typed, timestamp: nowMs() })
+      setManualInput('')
+      if (isSales) void refreshCoach(true)
+      return
+    }
     setIsProcessing(true)
-    addTranscript(`[You]: ${manualInput}\n`)
+    addTranscript(`Cliente: ${typed}\n`)
+    addConversationEntry({ speaker: 'investor', text: typed, timestamp: nowMs() })
     const currentCallId = useCallStore.getState().callId
 
     try {
@@ -692,7 +779,7 @@ export default function CallPage() {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: await getRequestHeaders(),
-          body: JSON.stringify({ action: 'answer', question: manualInput, category: 'otro', mode: modeId }),
+          body: JSON.stringify({ action: 'answer', question: manualInput, category: 'otro', mode: modeId, ctx: salesContextPayload(clientId) }),
         })
 
         if (!res.ok) {
@@ -724,6 +811,7 @@ export default function CallPage() {
 
       addQuestion(question)
       setManualInput('')
+      if (isSales) void refreshCoach(true)
     } catch {
       toast.error('Answer generation failed')
     } finally {
@@ -803,7 +891,7 @@ export default function CallPage() {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: await getRequestHeaders(),
-          body: JSON.stringify({ action: 'answer', question: searchText, category: 'otro', mode: modeId }),
+          body: JSON.stringify({ action: 'answer', question: searchText, category: 'otro', mode: modeId, ctx: salesContextPayload(clientId) }),
         })
 
         if (!res.ok) {
@@ -904,7 +992,7 @@ export default function CallPage() {
               Vaciar ({questions.length})
             </button>
           )}
-          {phase === 'live' && (
+          {(phase === 'live' || (phase === 'manual' && conversationTimeline.length > 0)) && (
             <button
               onClick={stopLive}
               className="bg-destructive text-white font-semibold px-5 py-2.5 rounded-xl hover:opacity-90 transition flex items-center gap-2 text-sm"
@@ -943,15 +1031,32 @@ export default function CallPage() {
           previewUrl={previewUrl}
           onPreviewUrl={setPreviewUrl}
           onStart={() => { setStartTime(null); void startLive() }}
-          onManual={() => setPhase('manual')}
+          onManual={() => { clearTranscript(); setStartTime(nowMs()); setPhase('manual') }}
+          clients={clients}
+          clientId={clientId}
+          onClient={handleSelectClient}
         />
       )}
 
       {!(phase === 'idle' && !showAfterCall) && (
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
+          {(phase === 'live' || phase === 'manual') && isSales && (
+            <div className="space-y-4">
+              <PhaseRail mode={mode} phase={coach?.phase ?? null} covered={coveredObjectives} />
+              <CoachAlert alert={coach?.alert || ''} />
+              {modeId === 'validar' && coach && threeDReady(coach.threeD) && (
+                <div className="rounded-2xl px-4 py-3 border border-green-500/30 bg-green-500/[0.06] text-sm">
+                  <span className="font-semibold text-green-400">Tiene las 3D.</span>{' '}
+                  Recapitula A → B, pregunta el presupuesto y agenda la llamada de propuesta con todos los decisores.
+                </div>
+              )}
+              <CoachQuestions questions={coach?.questions || []} isProposal={modeId === 'cierre'} loading={coachLoading} />
+              {modeId !== 'brief' && <ThreeDPanel threeD={coach?.threeD || selectedClient?.threeD || emptyThreeD()} />}
+            </div>
+          )}
           <AnimatePresence mode="popLayout">
-            {showAfterCall && questions.length === 0 && (
+            {showAfterCall && questions.length === 0 && !transcript.trim() && conversationTimeline.length === 0 && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -967,7 +1072,7 @@ export default function CallPage() {
                 </button>
               </motion.div>
             )}
-            {!showAfterCall && questions.length === 0 && (
+            {!showAfterCall && questions.length === 0 && !((phase === 'live' || phase === 'manual') && isSales) && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -993,7 +1098,7 @@ export default function CallPage() {
             ))}
           </AnimatePresence>
 
-          {showAfterCall && questions.length > 0 && (
+          {showAfterCall && (questions.length > 0 || transcript.trim() !== '' || conversationTimeline.length > 0) && (
             <AfterCallPanel
               questions={questions}
               transcript={transcript}
@@ -1003,6 +1108,7 @@ export default function CallPage() {
               durationSeconds={callDuration}
               conversationTimeline={conversationTimeline}
               mode={modeId}
+              clientId={clientId}
               onClose={() => { reset(); setShowAfterCall(false); setCallDuration(null); setPhase('idle') }}
             />
           )}
@@ -1020,8 +1126,21 @@ export default function CallPage() {
         <div className="space-y-4">
           {phase === 'live' && (
             <>
+              {isSales && (
+                <TalkMeter
+                  franPct={coach?.franTalk ?? null}
+                  target={mode.franTalkTarget ?? 20}
+                  estimated={!tabAudio.isCapturingTab}
+                />
+              )}
+              {isSales && <NextMoveCard move={coach?.move || nextMove} />}
               {isSales && <ObjectiveTracker mode={mode} covered={coveredObjectives} />}
-              {isSales && <NextMoveCard move={nextMove} />}
+              {isSales && modeId !== 'brief' && (
+                <MirrorPanel terms={[...mirrorTerms, ...(selectedClient?.vocabulary || [])].filter((t, i, a) => a.indexOf(t) === i)} emphasize={modeId === 'cierre' || coach?.phase === 'f4'} />
+              )}
+              {isSales && modeId !== 'brief' && <SolutionMatch match={coach?.solution || (selectedClient?.recommendedSolutionId ? { id: selectedClient.recommendedSolutionId, fit: 0, why: '' } : null)} catalog={catalog} />}
+              {isSales && <ReinforceCard items={coach?.reinforce || []} />}
+              {isSales && selectedClient?.prep && <PrepCheatSheet client={selectedClient} compact />}
 
               <div className="flex items-center gap-2 glass-card rounded-xl px-4 py-3">
                 <div className={`w-2 h-2 rounded-full ${deepgramCap.isRecording ? 'bg-green-400 animate-pulse' : 'bg-muted-foreground/30'}`} />
@@ -1075,13 +1194,21 @@ export default function CallPage() {
               <div className="flex items-center gap-2">
                 <MessageSquare className="w-3.5 h-3.5 text-gold" />
                 <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Escribe lo que dijo el cliente
+                  Apunta la conversación
                 </span>
+              </div>
+              <div className="flex gap-1.5">
+                {([['cliente', 'Dijo el cliente'], ['fran', 'Dije yo']] as const).map(([id, label]) => (
+                  <button key={id} onClick={() => setManualSpeaker(id)}
+                    className={`flex-1 text-xs py-1.5 rounded-lg border transition ${manualSpeaker === id ? 'border-gold/50 text-gold bg-gold/5' : 'border-border text-muted-foreground'}`}>
+                    {label}
+                  </button>
+                ))}
               </div>
               <textarea
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder="Pega o escribe lo que dijo el cliente..."
+                placeholder={manualSpeaker === 'cliente' ? 'Lo que dijo el cliente, con sus palabras…' : 'Lo que le dijiste o preguntaste…'}
                 className="w-full bg-white/5 border border-border rounded-xl p-3 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-gold/50 resize-none h-24"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {

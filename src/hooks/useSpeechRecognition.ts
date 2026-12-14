@@ -89,7 +89,7 @@ export function useSpeechRecognition() {
       const recognition = new Recognition()
       recognition.continuous = true
       recognition.interimResults = true
-      recognition.lang = 'en-US'
+      recognition.lang = process.env.NEXT_PUBLIC_SPEECH_LANG || 'es-ES'
 
       recognition.onresult = (event: SpeechRecognitionEvent) => {
         let finalTranscript = ''

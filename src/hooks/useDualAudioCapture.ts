@@ -1,14 +1,16 @@
 import { useRef, useState, useCallback } from 'react'
+import { startSegmentedRecorder, type SegmentedRecorder } from '@/lib/segmentedRecorder'
+import { transcribeSegment } from '@/hooks/useDeepgramCapture'
 
 export function useDualAudioCapture() {
   const [isCapturingTab, setIsCapturingTab] = useState(false)
   const [tabAudioLevel, setTabAudioLevel] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recorderRef = useRef<SegmentedRecorder | null>(null)
   const displayStreamRef = useRef<MediaStream | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const rafRef = useRef<number>(0)
-  const chunksRef = useRef<Blob[]>([])
+  const peakRef = useRef(0)
 
   const startTabCapture = useCallback(async (
     onTranscribed: (text: string) => void,
@@ -37,46 +39,6 @@ export function useDualAudioCapture() {
 
       const audioStream = new MediaStream([audioTrack])
 
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm'
-
-      chunksRef.current = []
-
-      const recorder = new MediaRecorder(audioStream, { mimeType })
-
-      recorder.ondataavailable = async (e) => {
-        if (e.data.size > 0) {
-          chunksRef.current.push(e.data)
-          const fullBlob = new Blob(chunksRef.current, { type: mimeType })
-
-          try {
-            const formData = new FormData()
-            formData.append('audio', fullBlob, `tab-audio-${Date.now()}.webm`)
-
-            const res = await fetch('/api/stt', {
-              method: 'POST',
-              body: formData,
-            })
-
-            if (res.ok) {
-              const data = await res.json()
-              if (data.text?.trim()) {
-                onTranscribed(data.text.trim())
-              }
-            }
-          } catch {}
-        }
-      }
-
-      recorder.onerror = () => {
-        setError('MediaRecorder error')
-      }
-
-      recorder.start(2000)
-      recorderRef.current = recorder
-      setIsCapturingTab(true)
-
       const ctx = new AudioContext()
       audioContextRef.current = ctx
       const source = ctx.createMediaStreamSource(audioStream)
@@ -85,13 +47,35 @@ export function useDualAudioCapture() {
       source.connect(analyser)
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount)
+      peakRef.current = 0
       function updateLevel() {
         analyser.getByteFrequencyData(dataArray)
         const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length
-        setTabAudioLevel(avg / 255)
+        const level = avg / 255
+        if (level > peakRef.current) peakRef.current = level
+        setTabAudioLevel(level)
         rafRef.current = requestAnimationFrame(updateLevel)
       }
       updateLevel()
+
+      // Self-contained segments: each is transcribed exactly once (no duplicated text).
+      recorderRef.current = startSegmentedRecorder(audioStream, {
+        segmentMs: 6000,
+        silenceThreshold: 0.02,
+        takePeakLevel: () => {
+          const p = peakRef.current
+          peakRef.current = 0
+          return p
+        },
+        onSegment: async (blob) => {
+          try {
+            const result = await transcribeSegment(blob, 'tab')
+            if (!('error' in result) && result.text) onTranscribed(result.text)
+          } catch {}
+        },
+        onError: () => setError('MediaRecorder error'),
+      })
+      setIsCapturingTab(true)
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
         setError('Tab sharing was cancelled')
@@ -113,7 +97,6 @@ export function useDualAudioCapture() {
       audioContextRef.current.close()
       audioContextRef.current = null
     }
-    chunksRef.current = []
     setIsCapturingTab(false)
     setTabAudioLevel(0)
   }, [])

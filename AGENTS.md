@@ -2,7 +2,7 @@
 - **Stack**: Next.js 16, TypeScript strict, Tailwind v4, shadcn/ui
 - **Auth**: Supabase Auth (email/password)
 - **DB**: Supabase PostgreSQL + pgvector at `https://egcsxkqyavqarqocernu.supabase.co`
-- **LLM**: OpenRouter (configurable), default: openrouter/free
+- **LLM**: OpenRouter or local Ollama (Nemotron 3 Nano 4B) via `src/lib/llmServer.ts`; default openrouter/free; local falls back to OpenRouter
 - **STT**: Web Speech API (browser-native) + OpenRouter Whisper (tab audio)
 - **Deploy**: Vercel
 - **Styling**: Dark premium theme, gold/amber accent (#F5A623), glassmorphism cards
@@ -36,6 +36,13 @@
 - Transcript dedup via `lastProcessedIndexRef` in speech recognition hook
 - API key: sent from localStorage when non-empty, falls back to `OPENROUTER_API_KEY` env var
 
+## Sales copilot (v2)
+- Method lives in `src/lib/salesMethod.ts` (4 phases + 3D rule); modes in `src/lib/modes.ts` (Cualificación / Brief / Propuesta)
+- Solutions catalog `src/lib/solutions.ts`, client dossiers `src/stores/clientStore.ts` (localStorage), Calendly questions `src/lib/intake.ts`
+- `/api/chat` actions: `coach` (live tick), `prep_client`, `recap` (`threed` for Cualificación), plus legacy ones
+- Audio: self-contained 6 s segments (`src/lib/segmentedRecorder.ts`) — never re-send the accumulated recording
+- Design: `docs/liss-sales-copilot.md`; status: `docs/BUILD_LOG.md`
+
 ## Routes
-- Pages: `/` (landing), `/login`, `/signup`, `/dashboard`, `/dashboard/brain`, `/dashboard/call`, `/dashboard/calls`, `/dashboard/prep`, `/dashboard/settings`
-- API: `/api/chat`, `/api/brain`, `/api/calls`, `/api/calls/[id]`, `/api/upload`, `/api/transcribe`
+- Pages: `/` (landing), `/login`, `/signup`, `/dashboard`, `/dashboard/brain`, `/dashboard/call`, `/dashboard/calls`, `/dashboard/clients`, `/dashboard/playbook`, `/dashboard/prep`, `/dashboard/settings`
+- API: `/api/chat`, `/api/brain`, `/api/calls`, `/api/calls/[id]`, `/api/upload`, `/api/transcribe`, `/api/stt`

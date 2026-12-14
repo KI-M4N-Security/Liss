@@ -3,10 +3,155 @@
 // The original investor builders are kept at the bottom for back-compat (hidden mode / prep page).
 
 import type { MeetingMode } from './modes'
+import { methodRulesText, phasesText, THREE_D } from './salesMethod'
 
 const LANG_RULE =
   'Responde en el idioma de la conversación. Por defecto español de España. ' +
   'Sé natural y humano: sin urgencias falsas, sin superlativos, sin emojis.'
+
+/** Everything Liss knows beyond the transcript: offer, catalog, client dossier. */
+export interface SalesContext {
+  businessPrompt: string
+  solutionsPrompt: string
+  clientPrompt: string
+}
+
+function contextBlock(ctx: SalesContext): string {
+  return [ctx.businessPrompt, ctx.solutionsPrompt, ctx.clientPrompt].filter(Boolean).join('\n\n')
+}
+
+function threeDDefs(): string {
+  return THREE_D.map((d) => `- ${d.key}: ${d.hint}`).join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// LIVE COACH — one call per tick returns everything the live panel needs.
+// One structured call instead of several keeps it fast enough for a local 4B model.
+// ---------------------------------------------------------------------------
+export function buildCoachPrompt(
+  mode: MeetingMode,
+  transcript: string,
+  ctx: SalesContext,
+  opts: { franTalkPct: number | null; minutes: number }
+): string {
+  const objectives = mode.objectives.map((o) => `"${o.id}" (${o.label}: ${o.hint})`).join('; ')
+  const isProposal = mode.id === 'cierre'
+  const talkLine =
+    opts.franTalkPct === null
+      ? 'No sabemos el reparto de palabras (un solo micrófono): estímalo tú en "franTalk" (0-100) por cómo fluye la conversación.'
+      : `Fran ha hablado el ${opts.franTalkPct}% de las palabras (objetivo ~${mode.franTalkTarget ?? 20}%). Devuelve "franTalk": ${opts.franTalkPct}.`
+
+  return `Eres Liss, la coach de ventas en directo de Fran. Llamada: ${mode.label}. Minuto ${opts.minutes}.
+${mode.persona}
+
+MÉTODO DE FRAN:
+${phasesText(mode.phases)}
+Reglas:
+${methodRulesText()}
+
+REGLA 3D (nivel 0 sin datos, 1 indicio, 2 claro, 3 confirmado por el cliente con sus palabras o una cifra):
+${threeDDefs()}
+
+${contextBlock(ctx)}
+
+${talkLine}
+
+Lee la conversación y devuelve SOLO este JSON (sin texto fuera):
+{
+  "phase": "f1" | "f2" | "f3" | "f4",
+  "covered": [ids cubiertos de: ${objectives}],
+  "threeD": {
+    "dolor": {"level": 0-3, "evidence": "cita literal corta del cliente o ''", "missing": "qué falta para confirmarlo o ''"},
+    "dinero": {"level": 0-3, "evidence": "...", "missing": "..."},
+    "deseo": {"level": 0-3, "evidence": "...", "missing": "..."}
+  },
+  "questions": [${
+    isProposal
+      ? '{"q": "frase exacta que Fran debería decir ahora (máx 18 palabras), usando palabras del cliente", "why": "para qué (máx 8 palabras)", "target": "dolor|dinero|deseo|decisor|urgencia|contexto"}'
+      : '{"q": "pregunta corta y precisa (máx 14 palabras), una sola idea", "why": "qué destapa (máx 8 palabras)", "target": "dolor|dinero|deseo|decisor|urgencia|contexto"}'
+  }] (máximo 3, la mejor primero, adaptadas a lo que ha dicho el cliente, nunca genéricas),
+  "reinforce": ["qué reforzar ahora, ligado a algo concreto que dijo el cliente (máx 16 palabras)"] (máximo 2),
+  "mirror": ["palabras o expresiones LITERALES del cliente que Fran debe reutilizar"] (máximo 6),
+  "solution": {"id": "id del catálogo que mejor encaja o ''", "fit": 0-100, "why": "por qué encaja (máx 15 palabras)"},
+  "alert": "aviso urgente si Fran se está saltando el método (habla demasiado, vende antes de tiempo, no recapitula, no pide el sí, olvida agendar) o ''",
+  "move": "la única cosa más útil que hacer ahora, en imperativo (máx 16 palabras)",
+  "franTalk": 0-100
+}
+
+Conversación (Fran = vendedor, Cliente = prospecto):
+"""
+${transcript.slice(-5000)}
+"""`
+}
+
+// ---------------------------------------------------------------------------
+// CLIENT PREP — dossier → the smartest questions for the meeting
+// ---------------------------------------------------------------------------
+export function buildClientPrepPrompt(mode: MeetingMode, ctx: SalesContext): string {
+  return `Eres Liss, la estratega de ventas de Fran. Prepara la próxima reunión (${mode.label}) con este cliente.
+${mode.persona}
+
+MÉTODO DE FRAN:
+${phasesText(mode.phases)}
+Reglas:
+${methodRulesText()}
+
+${contextBlock(ctx)}
+
+Quiero preguntas que impacten: cortas, precisas, que demuestren que Fran ha hecho los deberes y que hagan al cliente
+pensar "nunca me lo había planteado así". Que destapen el dolor real, lo cuantifiquen, y pinten su mañana.
+Nada genérico: cada pregunta debe usar algo concreto de su negocio o sector.
+
+Devuelve SOLO este JSON:
+{
+  "fitSolutionId": "id del catálogo que más probablemente encaja",
+  "fitWhy": "por qué, en una frase",
+  "hypothesis": {"dolor": "hipótesis del dolor", "dinero": "hipótesis de capacidad/gasto actual", "deseo": "hipótesis de lo que quiere"},
+  "opener": "frase de apertura de 10-15 segundos: conexión + marco de la llamada",
+  "questions": [{"q": "pregunta", "why": "qué destapa", "target": "contexto|dolor|dinero|deseo|decisor|urgencia"}] (7 preguntas, en el orden del método),
+  "reinforce": ["punto de valor a reforzar cuando surja la ocasión"] (3),
+  "avoid": ["qué NO decir con este cliente"] (3),
+  "valueProof": "la única prueba o demostración que más valor le enseñaría"
+}`
+}
+
+// ---------------------------------------------------------------------------
+// 3D RECAP — qualification verdict
+// ---------------------------------------------------------------------------
+export function buildThreeDRecapPrompt(mode: MeetingMode, transcript: string, ctx: SalesContext): string {
+  return `Eres Liss, la coach de ventas de Fran. Acaba una llamada de ${mode.label}.
+
+REGLA 3D (nivel 0 sin datos, 1 indicio, 2 claro, 3 confirmado por el cliente con sus palabras o una cifra):
+${threeDDefs()}
+Si las tres D están en nivel 2 o más, se pasa a la llamada de PROPUESTA con la mejor solución alcanzable.
+
+${contextBlock(ctx)}
+${LANG_RULE}
+
+Devuelve SOLO este JSON:
+{
+  "threeD": {
+    "dolor": {"level": 0-3, "evidence": "cita literal del cliente", "missing": "qué falta o ''"},
+    "dinero": {"level": 0-3, "evidence": "...", "missing": "..."},
+    "deseo": {"level": 0-3, "evidence": "...", "missing": "..."}
+  },
+  "verdict": "PROPUESTA" | "NUTRIR" | "DESCARTAR",
+  "reasons": ["motivo concreto", ...] (máx 3),
+  "situationA": "su situación actual en una frase, con sus palabras",
+  "situationB": "lo que quiere conseguir en una frase, con sus palabras",
+  "solution": {"id": "id del catálogo", "why": "por qué esta y no otra", "angle": "cómo presentarla: el puente de A a B en su lenguaje"},
+  "vocabulary": ["palabras y expresiones literales del cliente para reutilizar"] (máx 10),
+  "decisores": "quién decide y si falta alguien",
+  "objections": ["objeción o duda que asomó"],
+  "nextStep": "siguiente paso concreto",
+  "followUpMessage": "mensaje breve para WhatsApp usando sus propias expresiones, humano, una sola llamada a la acción, sin presión"
+}
+
+Conversación:
+"""
+${transcript.slice(0, 9000)}
+"""`
+}
 
 function categoryList(mode: MeetingMode): string {
   return mode.categories.map((c) => c.id).join(', ')
@@ -57,10 +202,21 @@ export function buildSalesAnswerPrompt(
         ? 'Es una SEÑAL DE COMPRA. Dale a Fran cómo capitalizarla y avanzar hacia el cierre/siguiente paso.'
         : 'Es una PREGUNTA. Dale a Fran una respuesta clara, concreta y creíble.'
 
+  // Qualification calls: 80/20. Answer minimally and hand the ball back with a precise question.
+  const brevity =
+    mode.id === 'validar'
+      ? '\nIMPORTANTE: es una llamada de cualificación. No vendas todavía. SHORT_ANSWER = máximo 15 palabras ' +
+        'y termina devolviendo la pelota; FOLLOW_UP = la pregunta precisa que destapa dolor, dinero o deseo. ' +
+        'Si pregunta el precio antes de tiempo: dar un rango honesto y volver a su situación.'
+      : mode.id === 'cierre'
+        ? '\nIMPORTANTE: usa las palabras y expresiones del cliente si aparecen en la ficha. Precio: decirlo claro y callar. ' +
+          'Objeción: preguntar si es el dinero o algo más.'
+        : ''
+
   return `Eres el copiloto de ventas de Fran (fase: ${mode.label}). ${mode.persona}
 ${businessPrompt}
 
-${framing} El tema es "${category}".
+${framing} El tema es "${category}".${brevity}
 ${LANG_RULE}
 
 Pregunta/objeción/señal del cliente: "${question}"${context}
@@ -173,7 +329,8 @@ Responde SOLO con JSON:
   "summary": "resumen de 2-3 frases de lo que pasó",
   "openObjections": ["objeción que quedó viva", ...],
   "promised": ["lo que Fran prometió enviar/hacer", ...],
-  "followUpMessage": "mensaje de seguimiento listo para WhatsApp/teléfono, humano, una sola llamada a la acción, sin spam",
+  "vocabulary": ["palabras y expresiones literales del cliente"] (máx 10),
+  "followUpMessage": "mensaje de seguimiento listo para WhatsApp, escrito con SUS propias expresiones, humano, una sola llamada a la acción, sin spam",
   "crmStatus": "warm" | "skeptical" | "ask_again" | "send_data_room" | "passed" | "invested"
 }
 
