@@ -7,6 +7,7 @@ import {
   Plus, Search, Trash2, Sparkles, Play, Quote, X, Users, CalendarCheck, ShieldAlert, Gem, FileText, Copy, Check,
 } from 'lucide-react'
 import Link from 'next/link'
+import { TwinShotCard } from '@/components/twinshot/TwinShotCard'
 import { toast } from 'sonner'
 import { useClientStore, newClient, STAGES, type Client, type ClientPrep, type MeetingFacts } from '@/stores/clientStore'
 import { useCallStore } from '@/stores/callStore'
@@ -161,6 +162,7 @@ function ClientDossier({ client, catalog, onChange, onDelete, onStart }: {
 
   return (
     <div className="space-y-5">
+      {client.twinshot && <TwinShotCard t={client.twinshot} />}
       {/* Prep: the striking questions */}
       <div className="glass-card rounded-2xl p-5 border-gold/20 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -194,6 +196,13 @@ function ClientDossier({ client, catalog, onChange, onDelete, onStart }: {
             )}
             <div>
               <p className="text-[10px] uppercase tracking-wider text-muted-foreground/60 mb-2">Las preguntas</p>
+              {prep.questions.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {prep.source === 'twinshot'
+                    ? 'Preparado con el dossier de TwinShot. Pulsa «Volver a preparar» y Liss escribe las preguntas a partir de él.'
+                    : 'Sin preguntas todavía.'}
+                </p>
+              )}
               <ol className="space-y-2.5">
                 {prep.questions.map((q, i) => (
                   <li key={i} className="flex gap-3">
@@ -220,7 +229,7 @@ function ClientDossier({ client, catalog, onChange, onDelete, onStart }: {
             <div className="grid sm:grid-cols-2 gap-2">
               <div className="glass-card rounded-xl p-3">
                 <p className="text-[10px] text-gold uppercase tracking-wider mb-1 flex items-center gap-1"><Gem className="w-3 h-3" /> Solución probable</p>
-                <p className="text-sm font-medium">{fit?.name || prep.fitSolutionId || '—'}</p>
+                <p className="text-sm font-medium">{fit?.name || prep.fitSolutionId || (prep.source === 'twinshot' ? 'Escalera de TwinShot' : '—')}</p>
                 {prep.fitWhy && <p className="text-xs text-muted-foreground mt-0.5">{prep.fitWhy}</p>}
                 {prep.valueProof && <p className="text-xs mt-2"><span className="text-gold">Demuéstralo:</span> {prep.valueProof}</p>}
               </div>

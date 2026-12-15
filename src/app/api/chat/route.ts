@@ -32,7 +32,7 @@ import {
   safeJsonParse,
   type LLMConfig,
 } from '@/lib/llmServer'
-import { GATE_MOVES, askedQuestions, isEchoedInstruction, isRepeatQuestion, normalizeThreeD, quoteInTranscript, groundThreeD, detectGates, DETERMINISTIC_GATES, LATE_MOVE, FRAME_LINE, clientPhrases, clientText } from '@/lib/salesMethod'
+import { groundRecapStory, GATE_MOVES, askedQuestions, isEchoedInstruction, isRepeatQuestion, normalizeThreeD, quoteInTranscript, groundThreeD, detectGates, DETERMINISTIC_GATES, LATE_MOVE, FRAME_LINE, clientPhrases, clientText } from '@/lib/salesMethod'
 
 function clip(v: unknown, max: number): string {
   return typeof v === 'string' ? v.slice(0, max) : ''
@@ -281,6 +281,10 @@ export async function POST(req: NextRequest) {
           const threeD = groundThreeD(normalizeThreeD(p.threeD), String(transcript))
           const ready = threeD.dolor.level >= 2 && threeD.dinero.level >= 2 && threeD.deseo.level >= 2
           const rawVerdict = String(p.verdict || '').toUpperCase()
+          const story = groundRecapStory(
+            { situationA: clip(p.situationA, 300), situationB: clip(p.situationB, 300), objections: strList(p.objections, 5, 200) },
+            String(transcript || ''),
+          )
           return NextResponse.json({
             type: 'threed',
             data: {
@@ -288,12 +292,12 @@ export async function POST(req: NextRequest) {
               // The rule decides, not the model's mood: all 3D ≥ 2 → proposal.
               verdict: ready ? 'PROPUESTA' : rawVerdict === 'DESCARTAR' ? 'DESCARTAR' : 'NUTRIR',
               reasons: strList(p.reasons, 3, 300),
-              situationA: clip(p.situationA, 300),
-              situationB: clip(p.situationB, 300),
+              situationA: story.situationA,
+              situationB: story.situationB,
               solution: { id: clip(sol.id, 60), why: clip(sol.why, 400), angle: clip(sol.angle, 500) },
               vocabulary: clientPhrases(strList(p.vocabulary, 16, 120), String(transcript || ''), 10),
               decisores: clip(p.decisores, 300),
-              objections: strList(p.objections, 5, 200),
+              objections: story.objections,
               nextStep: clip(p.nextStep, 300),
               followUpMessage: clip(p.followUpMessage, 1200),
             },

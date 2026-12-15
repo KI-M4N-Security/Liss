@@ -15,6 +15,8 @@ import { getMode } from '@/lib/modes'
 import { normalizeThreeD, type ThreeD } from '@/lib/salesMethod'
 import { useCallStore } from '@/stores/callStore'
 import { newClient, useClientStore, type MeetingFacts } from '@/stores/clientStore'
+import { reportCall } from '@/lib/twinshotSync'
+import type { TwinShotReportStatus } from '@/lib/twinshot'
 
 export async function authHeaders(userId?: string | null): Promise<Record<string, string>> {
   const extra: Record<string, string> = { 'x-user-id': userId || '' }
@@ -121,6 +123,8 @@ export interface FiledRecap {
   type: string
   data: Record<string, unknown>
   clientId: string
+  /** sent back to TwinShot (only for clients that came from there) */
+  twinshot?: TwinShotReportStatus | null
 }
 
 /**
@@ -147,14 +151,24 @@ export async function recapAndFile(opts: {
   const type = String(json.type || mode.recapType)
   const data = (json.data || {}) as Record<string, unknown>
   const clientId = saveRecapToClient(opts.clientId, opts.clientName, mode.label, { type, data }, opts.callId)
+  // a lead from TwinShot gets its result back; one call = one call_id, so a resend is deduped there
+  const twinshot = await reportCall({
+    clientId,
+    callId: opts.callId || `liss-${clientId}-${Date.now()}`,
+    recap: { type, data },
+    conversation: opts.conversation,
+  })
   if (opts.callId) {
     await fetch(`/api/calls/${opts.callId}`, {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ recap: { type, data, clientId, mode: mode.id }, summary: recapSummary(type, data) }),
+      body: JSON.stringify({
+        recap: { type, data, clientId, mode: mode.id, ...(twinshot ? { twinshot } : {}) },
+        summary: recapSummary(type, data),
+      }),
     }).catch(() => {})
   }
-  return { type, data, clientId }
+  return { type, data, clientId, twinshot }
 }
 
 /** The dossier a past meeting belongs to, by name (calls don't store the client id until they're recapped). */

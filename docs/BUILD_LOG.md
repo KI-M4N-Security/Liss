@@ -3,7 +3,20 @@
 Branch `feat/liss-sales-copilot`. Never push, never deploy, never touch live Supabase data.
 Verification rule: after every wave `npm run build` and `npm run lint` must stay clean (0 errors).
 
-## Status: WAVE 6 "after-call memory + zero-budget STT" — build + lint clean, verified typed in the logged-in UI; live voice not yet tested.
+## Status: WAVE 7 "TwinShot bridge" — build + lint + 11 tests clean, verified against a TwinShot stub; real TwinShot endpoints pending.
+
+## WAVE 7 — TwinShot bridge (daily shots)
+
+- `/dashboard/prep?twinshot=<id>&api=<base>` imports the lead dossier into a client (upsert on `twinshotId`), pre-fills
+  the prep and opens the client page with a "Desde TwinShot · lead #id" card. Fetch failure → one line + retry.
+- After the call the recap is POSTed to TwinShot (`/api/leads/<id>/call`), status shown in the result view;
+  quick outcomes for calls with nothing to recap; send/resend in Historial (same `call_id` → deduped).
+- Recap grounding: situation A/B fall back to the client's literal sentence; "no menciona…" objections dropped.
+- `npm test`: dossier→client, prep, dates, meeting detection, outcome mapping, report body, recap grounding.
+- Verified against a stub on :7799: 404 lead → clear line; import ×2 → one client; typed call → `meeting`,
+  `next_date` 2026-12-17, client quotes in 3D; redo + resend → 1 record; voicemail → `no_answer`; stub down → error shown.
+
+## Status (previous): WAVE 6 "after-call memory + zero-budget STT" — build + lint clean, verified typed in the logged-in UI; live voice not yet tested.
 
 ## WAVE 6 — after-call memory, proposal document, zero-budget STT
 

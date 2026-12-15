@@ -15,6 +15,7 @@ import { llmHeaders } from '@/lib/llmClient'
 import { loadSolutions } from '@/lib/solutions'
 import { normalizeThreeD, type ThreeD } from '@/lib/salesMethod'
 import { runCallRecap } from '@/lib/callMemory'
+import { TwinShotReport } from '@/components/call/TwinShotReport'
 import { useClientStore, newClient } from '@/stores/clientStore'
 import { useCallStore } from '@/stores/callStore'
 import { ThreeDPanel } from '@/components/call/LiveCoach'
@@ -884,6 +885,11 @@ export function AfterCallPanel({ questions, transcript, callId, investorName, in
             Close <X className="w-3 h-3" />
           </button>
         </div>
+        {isSales && (
+          <div className="mt-3">
+            <TwinShotReport clientId={clientId} callId={callId} conversation={conversationFrom(transcript, conversationTimeline)} />
+          </div>
+        )}
       </div>
 
       <div className="flex border-b border-border overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

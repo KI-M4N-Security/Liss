@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { TwinShotImport } from '@/components/twinshot/TwinShotImport'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Sparkles, Target, Send, Brain,
@@ -48,7 +50,7 @@ interface GeneratedQuestion {
   question: string
 }
 
-export default function PrepPage() {
+function InvestorPrepPage() {
   const { user } = useAuth()
   const [activeTab, setActiveTab] = useState<'static' | 'investor'>('static')
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
@@ -471,5 +473,21 @@ export default function PrepPage() {
         </div>
       )}
     </div>
+  )
+}
+
+/** `?twinshot=<leadId>&api=<base>` comes from TwinShot's "Llamar con Liss": import the lead, then prep. */
+function PrepRouter() {
+  const params = useSearchParams()
+  const lead = params.get('twinshot')
+  if (lead) return <TwinShotImport leadId={lead} apiParam={params.get('api')} />
+  return <InvestorPrepPage />
+}
+
+export default function PrepPage() {
+  return (
+    <Suspense fallback={null}>
+      <PrepRouter />
+    </Suspense>
   )
 }

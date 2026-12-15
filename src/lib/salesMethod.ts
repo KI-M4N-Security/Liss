@@ -403,3 +403,23 @@ export function questionSentences(text: string): string {
   const qs = text.match(/[¿]?[^.?!¿]*\?/g)?.map((q) => q.trim()).filter((q) => q.length > 3)
   return qs && qs.length ? qs.join(' ') : text
 }
+
+/** "No menciona…", "No ha hablado de…": the model noting a gap, not the client objecting. */
+const META_OBJECTION = /^\s*(no (menciona|mencion[oó]|ha (hablado|dicho|mencionado|comentado)|habl[oó]|dice|dijo|indica|aclara|especifica|queda claro)|falta|sin (datos|informaci[oó]n)|no se (habl[oó]|mencion[oó]|sabe))/i
+
+/**
+ * The recap's story must be the client's: situation A/B said by the client (else the client's own
+ * dolor/deseo sentence), objections the client raised (not "no menciona el presupuesto").
+ */
+export function groundRecapStory(
+  p: { situationA: string; situationB: string; objections: string[] },
+  transcript: string,
+): { situationA: string; situationB: string; objections: string[] } {
+  const said = clientText(transcript)
+  const own = (v: string, key: ThreeDKey) => (v && quoteInTranscript(v, said) ? v : literalFor(key, transcript) || '')
+  return {
+    situationA: own(p.situationA, 'dolor'),
+    situationB: own(p.situationB, 'deseo'),
+    objections: p.objections.filter((o) => !META_OBJECTION.test(o)),
+  }
+}

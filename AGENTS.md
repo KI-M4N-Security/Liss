@@ -11,6 +11,7 @@
 - `npm run dev` — Start dev server
 - `npm run build` — Type-check + build
 - `npm run lint` — Lint
+- `npm test` — unit tests (Node's built-in runner, `src/**/*.test.ts`, no extra deps)
 
 ## Architecture notes
 - All pages under `src/app/` use App Router conventions
@@ -65,3 +66,14 @@
 - Proposal one-pager `/propuesta/[id]` (outside the dashboard so it prints clean): draft from the dossier alone,
   "Redactar con Liss" = `/api/chat` action `proposal_doc`; price always from the catalog; numbers not in the
   dossier/catalog are flagged; any text editable in place; saved as `client.proposalDoc`.
+
+## TwinShot bridge (v5)
+- In: TwinShot's "Llamar con Liss" → `/dashboard/prep?twinshot=<leadId>&api=<base>` → `GET <api>/api/leads/<id>/dossier`
+  → client upserted on `twinshotId` (only empty fields filled; `client.twinshot` refreshed) + prep from the dossier
+  (hook = opener, 3D hypotheses, entry→real offer ladder, preview as proof) → redirect to the client page.
+  Base URL: `api` param → `NEXT_PUBLIC_TWINSHOT_API` → `http://127.0.0.1:7777`.
+- Out: when the recap is filed for a TwinShot client, `POST <api>/api/leads/<id>/call` (idempotent on `call_id`).
+  Outcome: `meeting` only if Fran proposed a dated meeting and the client said yes in the next line; unsure →
+  `callback`. No-answer calls: quick buttons in the after-call view. Resend from Historial.
+- Pure mapping in `src/lib/twinshot.ts` (tested), side effects in `src/lib/twinshotSync.ts`.
+- Recap grounding (`groundRecapStory`): situation A/B and objections must be the client's words.

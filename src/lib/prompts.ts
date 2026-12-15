@@ -138,6 +138,7 @@ Si las tres D están en nivel 2 o más, se pasa a la llamada de PROPUESTA con la
 
 ${contextBlock(ctx)}
 ${LANG_RULE}
+La ficha y la investigación previa son contexto: situationA, situationB, las evidencias y las objeciones salen SOLO de lo que el cliente dijo en esta conversación.
 
 Devuelve SOLO este JSON:
 {
@@ -153,7 +154,7 @@ Devuelve SOLO este JSON:
   "solution": {"id": "id del catálogo", "why": "por qué esta y no otra", "angle": "cómo presentarla: el puente de A a B en su lenguaje"},
   "vocabulary": ["palabras y expresiones literales del cliente para reutilizar"] (máx 10),
   "decisores": "quién decide y si falta alguien",
-  "objections": ["objeción o duda que asomó"],
+  "objections": ["objeción o duda que el cliente dijo en voz alta ([] si no puso ninguna)"],
   "nextStep": "siguiente paso concreto",
   "followUpMessage": "mensaje breve para WhatsApp usando sus propias expresiones, humano, una sola llamada a la acción, sin presión"
 }

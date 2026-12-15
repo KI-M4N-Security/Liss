@@ -3,8 +3,12 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
-import { Phone, Calendar, Clock, ChevronRight, Trash2, Sparkles, Copy, Check, FileText, User } from 'lucide-react'
-import { clientIdByName, recapAndFile } from '@/lib/callMemory'
+import { Phone, Calendar, Clock, ChevronRight, Trash2, Sparkles, Copy, Check, FileText, User, Send } from 'lucide-react'
+import { authHeaders, clientIdByName, recapAndFile } from '@/lib/callMemory'
+import { reportCall } from '@/lib/twinshotSync'
+import type { TwinShotReportStatus } from '@/lib/twinshot'
+import { TwinShotStatusLine } from '@/components/call/TwinShotReport'
+import { useClientStore } from '@/stores/clientStore'
 import { getMode } from '@/lib/modes'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
@@ -23,7 +27,7 @@ interface CallRow {
   transcript?: string | null
   meeting_type?: string | null
   business_name?: string | null
-  recap?: { type?: string; data?: Record<string, unknown>; clientId?: string } | null
+  recap?: { type?: string; data?: Record<string, unknown>; clientId?: string; mode?: string; twinshot?: TwinShotReportStatus | null } | null
 }
 
 const VERDICT: Record<string, string> = {
@@ -140,11 +144,36 @@ function CallDetail({ call, userId, onRecap }: { call: CallRow; userId?: string;
   const clientId = call.recap?.clientId || clientIdByName(name)
   const transcript = call.transcript || ''
 
+  const twinshotId = useClientStore((s) => (clientId ? s.clients.find((c) => c.id === clientId)?.twinshotId : undefined))
+  const [sending, setSending] = useState(false)
+
+  /** Same call_id every time, so TwinShot keeps one record per call however often it's sent. */
+  async function resend() {
+    setSending(true)
+    const status = await reportCall({
+      clientId,
+      callId: call.id,
+      recap: call.recap?.type ? { type: call.recap.type, data: call.recap.data } : null,
+      conversation: transcript,
+      at: new Date(call.created_at),
+    })
+    if (status) {
+      const recapWithStatus = { ...(call.recap || {}), clientId: clientId || undefined, twinshot: status }
+      onRecap(recapWithStatus)
+      void authHeaders(userId).then((headers) =>
+        fetch(`/api/calls/${call.id}`, { method: 'PATCH', headers, body: JSON.stringify({ recap: recapWithStatus }) }).catch(() => {}),
+      )
+      if (status.ok) toast.success('Enviado a TwinShot')
+      else toast.error(status.error || 'No llegó a TwinShot')
+    }
+    setSending(false)
+  }
+
   async function recap() {
     setBusy(true)
     try {
       const r = await recapAndFile({ userId, callId: call.id, modeId: mode.id, conversation: transcript, clientId, clientName: name })
-      onRecap({ type: r.type, data: r.data, clientId: r.clientId }, typeof r.data.summary === 'string' ? r.data.summary : undefined)
+      onRecap({ type: r.type, data: r.data, clientId: r.clientId, twinshot: r.twinshot }, typeof r.data.summary === 'string' ? r.data.summary : undefined)
       toast.success('Resultado guardado en la reunión y en la ficha del cliente')
     } catch {
       toast.error('No se pudo sacar el resultado. Revisa que el modelo esté listo.')
@@ -177,6 +206,12 @@ function CallDetail({ call, userId, onRecap }: { call: CallRow; userId?: string;
             </Link>
           </>
         )}
+        {twinshotId && (
+          <button onClick={resend} disabled={sending} className="glass-card text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 disabled:opacity-60">
+            <Send className={`w-3.5 h-3.5 text-gold ${sending ? 'animate-pulse' : ''}`} /> {call.recap?.twinshot ? 'Reenviar a TwinShot' : 'Enviar a TwinShot'}
+          </button>
+        )}
+        {call.recap?.twinshot && <TwinShotStatusLine status={call.recap.twinshot} />}
         {transcript.trim() && (
           <button onClick={() => setShowTranscript((v) => !v)} className="text-xs text-muted-foreground hover:text-foreground px-2 py-2 ml-auto">
             {showTranscript ? 'Ocultar transcripción' : 'Ver transcripción'}

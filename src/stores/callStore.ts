@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { Call, CallQuestion, CallAction } from '@/types'
 import { DEFAULT_MODE_ID, type MeetingModeId } from '@/lib/modes'
 import type { CallPhaseId, ThreeD } from '@/lib/salesMethod'
+import type { TwinShotReportStatus } from '@/lib/twinshot'
 
 export interface CallRecapState {
   status: 'idle' | 'running' | 'done' | 'error'
@@ -10,6 +11,8 @@ export interface CallRecapState {
   data?: Record<string, unknown>
   /** the dossier it was saved into (created from the meeting when there was none) */
   clientId?: string
+  /** sent back to TwinShot (clients that came from there) */
+  twinshot?: TwinShotReportStatus | null
 }
 
 /** Output of the live coach tick (/api/chat action "coach"). */

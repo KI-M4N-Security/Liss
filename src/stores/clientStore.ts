@@ -2,6 +2,7 @@ import { phraseKey } from '@/lib/salesMethod'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ThreeD, ThreeDKey } from '@/lib/salesMethod'
+import { twinshotPromptLines, type TwinShotLink } from '@/lib/twinshot'
 
 export type ClientStage = 'nuevo' | 'cualificacion' | 'propuesta' | 'cliente' | 'perdido'
 
@@ -31,6 +32,8 @@ export interface ClientPrep {
   avoid: string[]
   valueProof: string
   generatedAt: string
+  /** 'twinshot' = assembled from the lead dossier (no questions yet); absent = written by Liss */
+  source?: 'twinshot'
 }
 
 export interface ClientHistoryEntry {
@@ -93,6 +96,9 @@ export interface Client {
   prep?: ClientPrep
   lastMeeting?: MeetingFacts
   proposalDoc?: ProposalDoc
+  /** lead id in TwinShot, when the client came from there (the upsert key) */
+  twinshotId?: number
+  twinshot?: TwinShotLink
   history: ClientHistoryEntry[]
   updatedAt: string
 }
@@ -194,6 +200,7 @@ export function clientToPrompt(c: Client | undefined | null): string {
     c.vocabulary.length ? `- Sus palabras y expresiones (úsalas): ${c.vocabulary.slice(0, 15).join(' · ')}` : '',
     c.history.length ? `- Última reunión (${c.history[0].mode}): ${c.history[0].summary.slice(0, 400)}` : '',
     ...meetingFactsLines(c.lastMeeting),
+    ...twinshotPromptLines(c.twinshot),
   ]
   return lines.filter(Boolean).join('\n')
 }

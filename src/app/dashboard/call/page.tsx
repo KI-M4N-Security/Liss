@@ -18,6 +18,7 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
 import { AfterCallPanel } from '@/components/call/AfterCallPanel'
 import { runCallRecap, worthRecapping } from '@/lib/callMemory'
+import { TwinShotReport } from '@/components/call/TwinShotReport'
 import { ModeSelector, ObjectiveTracker, NextMoveCard, PrepCheatSheet } from '@/components/call/SalesCopilot'
 import {
   PhaseRail, TalkMeter, ThreeDPanel, CoachQuestions, CoachAlert, ReinforceCard, MirrorPanel, SolutionMatch,
@@ -1070,6 +1071,9 @@ export default function CallPage() {
               >
                 <Sparkles className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
                 <p className="text-muted-foreground text-sm mb-4">No se detectó nada en esta reunión.</p>
+                <div className="max-w-xl mx-auto mb-4 text-left">
+                  <TwinShotReport clientId={clientId} callId={callId} conversation="" />
+                </div>
                 <button
                   onClick={() => { reset(); setShowAfterCall(false); setCallDuration(null); setPhase('idle') }}
                   className="gold-gradient text-primary-foreground font-semibold px-5 py-2.5 rounded-xl text-sm"
