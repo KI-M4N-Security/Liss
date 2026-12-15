@@ -60,6 +60,9 @@ class SkipError extends Error {
 // Whisper's classic hallucinations on silence/noise (Spanish YouTube subtitles, mostly).
 const HALLUCINATIONS = /(subt[ií]tulos (realizados )?por|amara\.org|gracias por ver|suscr[ií]bete|no olvides suscribirte|www\.|\.com\b|m[uú]sica de fondo|\[m[uú]sica\])/i
 
+// What Whisper says when there is nothing to say.
+const STOCK_FILLER = /^[¡¿\s]*(muchas )?(gracias|adi[oó]s|hasta luego|hasta la pr[oó]xima|chao|bye|thank you|thanks)( por (ver|vernos|su atenci[oó]n))?[.!?\s]*$/i
+
 function extFor(mime: string): string {
   if (mime.includes('ogg')) return 'ogg'
   if (mime.includes('wav')) return 'wav'
@@ -134,10 +137,13 @@ async function viaGroq(i: SttInput): Promise<{ text: string; seconds: number; co
   }
   const data = await res.json()
   // drop segments Whisper itself thinks are silence, and the usual subtitle hallucinations
+  // Groq's no_speech_prob is always 0, but on silence/noise turbo answers a stock "Gracias." with low
+  // confidence (avg_logprob ≈ -0.3…-0.4; real speech ≈ -0.05): drop stock fillers only when unsure.
   const segs: { text?: string; no_speech_prob?: number; avg_logprob?: number }[] = Array.isArray(data.segments) ? data.segments : []
   const text = segs.length
     ? segs
         .filter((s) => (s.no_speech_prob ?? 0) < 0.6 && !HALLUCINATIONS.test(s.text || ''))
+        .filter((s) => !(STOCK_FILLER.test((s.text || '').trim()) && (s.avg_logprob ?? 0) < -0.2))
         .map((s) => (s.text || '').trim())
         .filter(Boolean)
         .join(' ')
