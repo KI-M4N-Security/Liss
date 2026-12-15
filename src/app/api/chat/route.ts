@@ -16,6 +16,7 @@ import {
   buildCoveragePrompt,
   buildNextMovePrompt,
   buildThreeDRecapPrompt,
+  buildProposalDocPrompt,
   buildCoachPrompt,
   buildClientPrepPrompt,
   type SalesContext,
@@ -305,6 +306,31 @@ export async function POST(req: NextRequest) {
         // proposal (cierre) — default sales recap
         const response = await callLLM([{ role: 'user', content: buildProposalPrompt(mode, transcript || '', businessPrompt) }], { json: true, maxTokens: 1500 })
         return NextResponse.json({ type: 'proposal', data: safeJsonParse(response) ?? {} })
+      }
+
+      case 'proposal_doc': {
+        // One-pager from the dossier: the client's story in their words + the catalog's facts.
+        const solutionId = clip(body.solutionId, 60)
+        const response = await callLLM([{ role: 'user', content: buildProposalDocPrompt(salesCtx, solutionId) }], { json: true, maxTokens: 900, temperature: 0.4 })
+        const p = safeJsonParse<Record<string, unknown>>(response) || {}
+        const plan = Array.isArray(p.plan)
+          ? p.plan
+              .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+              .slice(0, 4)
+              .map((x) => ({ title: clip(x.title, 80), detail: clip(x.detail, 300) }))
+              .filter((x) => x.title || x.detail)
+          : []
+        return NextResponse.json({
+          doc: {
+            headline: clip(p.headline, 140),
+            today: clip(p.today, 600),
+            goal: clip(p.goal, 400),
+            plan,
+            why: strList(p.why, 3, 260),
+            answers: strList(p.answers, 2, 300),
+            next: clip(p.next, 260),
+          },
+        })
       }
 
       case 'feedback': {

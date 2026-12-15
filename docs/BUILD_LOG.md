@@ -3,7 +3,27 @@
 Branch `feat/liss-sales-copilot`. Never push, never deploy, never touch live Supabase data.
 Verification rule: after every wave `npm run build` and `npm run lint` must stay clean (0 errors).
 
-## Status: WAVE 5 "real-time" — built, build + lint clean, verified typed in the logged-in UI; live voice not yet tested.
+## Status: WAVE 6 "after-call memory + zero-budget STT" — build + lint clean, verified typed in the logged-in UI; live voice not yet tested.
+
+## WAVE 6 — after-call memory, proposal document, zero-budget STT
+
+- **STT chain** (`lib/sttChain.ts`): local Whisper → Groq free tier → Deepgram credit → OpenRouter. Rate limit →
+  skip until reset; 402 / bad key → skip 6 h; other errors → 30 s. Silence from Deepgram no longer falls through
+  to paid Whisper. Ready check "Escucha" shows who transcribes, the reserve, and minutes used per provider.
+  Verified: local up → `local`; local down → `deepgram` (and skipped next time); no provider → clear message;
+  bad Groq key → "clave no válida".
+- **After-call memory** (`lib/callMemory.ts`): the recap runs on its own when a sales call ends (~25 s on Qwen 4B,
+  in the background) and files `lastMeeting` (A/B, objections, decisores, next step, promised, follow-up) in the
+  dossier, which the prep, the live prefix and the proposal read. Client page: "Lo que dejó la última reunión".
+- **Historial**: each meeting opens with its result, the transcript as bubbles, and "Sacar/Rehacer resultado" for
+  older calls; links to the client and the proposal.
+- **Proposal** `/propuesta/[id]`: draft from the dossier alone; "Redactar con Liss" (~20 s) writes headline, today,
+  goal, 3 steps, why, answers to their objections, next step; price from the catalog; ungrounded numbers flagged;
+  editable in place; print / PDF.
+- Fixed: the app font (`--font-sans` referenced itself → everything rendered in Times New Roman).
+- Verified typed (Ca Pepa Teresa): end call → recap saved to dossier + call row automatically → Historial detail →
+  proposal written and rendered.
+
 
 ## WAVE 5 — real-time (built, build + lint clean, verified typed in the app)
 Design and measurements: `docs/liss-realtime.md` §6.

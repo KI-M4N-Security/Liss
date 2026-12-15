@@ -4,10 +4,11 @@ import { Suspense, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
-  Plus, Search, Trash2, Sparkles, Play, Quote, X, Users, CalendarCheck, ShieldAlert, Gem,
+  Plus, Search, Trash2, Sparkles, Play, Quote, X, Users, CalendarCheck, ShieldAlert, Gem, FileText, Copy, Check,
 } from 'lucide-react'
+import Link from 'next/link'
 import { toast } from 'sonner'
-import { useClientStore, newClient, STAGES, type Client, type ClientPrep } from '@/stores/clientStore'
+import { useClientStore, newClient, STAGES, type Client, type ClientPrep, type MeetingFacts } from '@/stores/clientStore'
 import { useCallStore } from '@/stores/callStore'
 import { getMode, type MeetingModeId } from '@/lib/modes'
 import { llmHeaders, salesContextPayload } from '@/lib/llmClient'
@@ -250,8 +251,14 @@ function ClientDossier({ client, catalog, onChange, onDelete, onStart }: {
             className="glass-card border-gold/30 text-sm px-4 py-2.5 rounded-xl hover:bg-white/[0.04] transition flex items-center gap-2">
             <Play className="w-4 h-4 text-gold" /> Empezar reunión de {getMode(prepMode).label.toLowerCase()}
           </button>
+          <Link href={`/propuesta/${encodeURIComponent(client.id)}`}
+            className="glass-card text-sm px-4 py-2.5 rounded-xl hover:bg-white/[0.04] transition flex items-center gap-2">
+            <FileText className="w-4 h-4 text-gold" /> {client.proposalDoc ? 'Ver propuesta' : 'Crear propuesta'}
+          </Link>
         </div>
       </div>
+
+      {client.lastMeeting && <LastMeetingCard m={client.lastMeeting} />}
 
       {client.threeD && <ThreeDPanel threeD={client.threeD} />}
 
@@ -332,6 +339,71 @@ function ClientDossier({ client, catalog, onChange, onDelete, onStart }: {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the last meeting left on the table — written automatically when the call ended. */
+function LastMeetingCard({ m }: { m: MeetingFacts }) {
+  const [copied, setCopied] = useState(false)
+  const rows: [string, string | undefined][] = [
+    ['Quedamos en', m.nextStep],
+    ['Decide', m.decisores],
+  ]
+  return (
+    <div className="glass-card rounded-2xl p-5 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold">Lo que dejó la última reunión</h2>
+        <span className="text-[11px] text-muted-foreground">
+          {new Date(m.date).toLocaleDateString('es-ES')} · {m.mode}{m.verdict ? ` · ${m.verdict}` : ''}
+        </span>
+      </div>
+      {(m.situationA || m.situationB) && (
+        <div className="grid sm:grid-cols-2 gap-2">
+          <div className="rounded-xl bg-white/[0.03] border border-border/50 p-3">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">A · Hoy</p>
+            <p className="text-sm">{m.situationA || '—'}</p>
+          </div>
+          <div className="rounded-xl bg-white/[0.03] border border-gold/20 p-3">
+            <p className="text-[10px] text-gold uppercase tracking-wider mb-0.5">B · Lo que quiere</p>
+            <p className="text-sm">{m.situationB || '—'}</p>
+          </div>
+        </div>
+      )}
+      <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
+        {rows.filter(([, v]) => v).map(([k, v]) => (
+          <div key={k}>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{k}</p>
+            <p className="text-sm">{v}</p>
+          </div>
+        ))}
+        {m.objections.length > 0 && (
+          <div>
+            <p className="text-[10px] text-destructive uppercase tracking-wider">Dudas que puso</p>
+            {m.objections.map((o, i) => <p key={i} className="text-sm">• {o}</p>)}
+          </div>
+        )}
+        {m.promised.length > 0 && (
+          <div>
+            <p className="text-[10px] text-gold uppercase tracking-wider">Prometiste</p>
+            {m.promised.map((o, i) => <p key={i} className="text-sm">• {o}</p>)}
+          </div>
+        )}
+      </div>
+      {m.followUp && (
+        <div className="rounded-xl bg-white/[0.03] border border-border/50 p-3">
+          <div className="flex items-center justify-between mb-1">
+            <p className="text-[10px] text-gold uppercase tracking-wider">Mensaje de seguimiento</p>
+            <button
+              onClick={() => { void navigator.clipboard.writeText(m.followUp || ''); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+              className="text-[11px] text-muted-foreground hover:text-foreground flex items-center gap-1">
+              {copied ? <Check className="w-3 h-3 text-green-400" /> : <Copy className="w-3 h-3" />} {copied ? 'Copiado' : 'Copiar'}
+            </button>
+          </div>
+          <p className="text-sm text-muted-foreground whitespace-pre-line">{m.followUp}</p>
+        </div>
+      )}
+      <p className="text-[11px] text-muted-foreground/60">Liss lo usa al preparar la siguiente reunión y en la propuesta.</p>
     </div>
   )
 }

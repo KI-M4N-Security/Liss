@@ -4,6 +4,14 @@ import type { Call, CallQuestion, CallAction } from '@/types'
 import { DEFAULT_MODE_ID, type MeetingModeId } from '@/lib/modes'
 import type { CallPhaseId, ThreeD } from '@/lib/salesMethod'
 
+export interface CallRecapState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  type?: string
+  data?: Record<string, unknown>
+  /** the dossier it was saved into (created from the meeting when there was none) */
+  clientId?: string
+}
+
 /** Output of the live coach tick (/api/chat action "coach"). */
 export interface CoachState {
   phase: CallPhaseId | null
@@ -47,6 +55,9 @@ interface CallState {
   coach: CoachState | null
   /** client expressions collected during this call (for mirroring) */
   mirrorTerms: string[]
+  /** the after-call result, written by lib/callMemory as soon as the call ends */
+  recap: CallRecapState
+  setRecap: (recap: CallRecapState) => void
   setClientId: (id: string | null) => void
   setCoach: (coach: CoachState) => void
   setCall: (call: Call | null) => void
@@ -95,6 +106,8 @@ export const useCallStore = create<CallState>((set) => ({
   clientId: null,
   coach: null,
   mirrorTerms: [],
+  recap: { status: 'idle' },
+  setRecap: (recap) => set({ recap }),
   setClientId: (clientId) => set({ clientId }),
   setCoach: (coach) =>
     set((state) => {
@@ -132,7 +145,7 @@ export const useCallStore = create<CallState>((set) => ({
     set((state) => ({ investorTranscript: state.investorTranscript + text + '\n' })),
   addConversationEntry: (entry) =>
     set((state) => ({ conversationTimeline: [...state.conversationTimeline, entry] })),
-  clearTranscript: () => set({ transcript: '', investorTranscript: '', conversationTimeline: [], questions: [], coveredObjectives: [], nextMove: '', coach: null, mirrorTerms: [] }),
+  clearTranscript: () => set({ transcript: '', investorTranscript: '', conversationTimeline: [], questions: [], coveredObjectives: [], nextMove: '', coach: null, mirrorTerms: [], recap: { status: 'idle' } }),
   addAction: (action) =>
     set((state) => ({ actions: [...state.actions, action] })),
   setAudioLevel: (level) => set({ audioLevel: level }),
@@ -159,5 +172,6 @@ export const useCallStore = create<CallState>((set) => ({
       clientId: null,
       coach: null,
       mirrorTerms: [],
+      recap: { status: 'idle' },
     })),
 }))

@@ -13,11 +13,46 @@ interface Health {
   model: string
   llm: { reachable: boolean; installed: boolean; loaded: boolean; vramGB: number } | null
   cloudKey: boolean
-  stt: { local: { ok: boolean; model?: string; device?: string } | null; deepgram: boolean }
+  stt: {
+    local: { ok: boolean; model?: string; device?: string } | null
+    deepgram: boolean
+    chain?: { source: 'local' | 'groq' | 'deepgram' | 'openrouter'; configured: boolean; ready: boolean; reason?: string; minutes: number }[]
+  }
   ram: { freeGB: number; totalGB: number }
 }
 
 type Tone = 'ok' | 'warn' | 'bad' | 'busy'
+
+const STT_NAME = { local: 'Whisper local', groq: 'Groq (gratis)', deepgram: 'Deepgram (crédito)', openrouter: 'OpenRouter (pago)' } as const
+
+function mins(m: number): string {
+  return m >= 1 ? ` · ${m.toString().replace('.', ',')} min` : ''
+}
+
+/**
+ * How Liss will hear, cheapest first: who transcribes now, who is in reserve, and what was spent.
+ * The paid ones are only reached when the free ones above them are down or out of quota.
+ */
+function earRow(h: Health): { value: string; tone: Tone } {
+  const chain = (h.stt.chain || []).filter((p) => p.configured)
+  // the local service is probed live; a running one is usable even if a past sentence failed
+  const usable = chain.filter((p) => (p.source === 'local' ? !!h.stt.local?.ok : p.ready))
+  if (!usable.length) {
+    const why = chain.map((p) => `${STT_NAME[p.source]}: ${p.source === 'local' ? 'apagado (npm run stt)' : p.reason || 'no disponible'}`).join(' · ')
+    return { value: why ? `Sin transcripción ahora — ${why}. Usa el modo manual.` : 'Sin transcripción en el servidor: arranca npm run stt o añade GROQ_API_KEY.', tone: 'bad' }
+  }
+  const [first, ...rest] = usable
+  const lead = first.source === 'local'
+    ? `Whisper local (${h.stt.local?.device === 'cuda' ? 'GPU' : 'CPU'}) · privado y gratis${mins(first.minutes)}`
+    : `${STT_NAME[first.source]}${mins(first.minutes)}`
+  const reserve = rest.map((p) => `${STT_NAME[p.source]}${mins(p.minutes)}`)
+  const down = chain
+    .filter((p) => !usable.includes(p))
+    .map((p) => `${STT_NAME[p.source]} ${p.source === 'local' ? 'apagado' : p.reason || 'en pausa'}`)
+  const paidFirst = first.source === 'deepgram' || first.source === 'openrouter'
+  const value = [lead, reserve.length ? `respaldo: ${reserve.join(', ')}` : '', down.join(', ')].filter(Boolean).join(' · ')
+  return { value: paidFirst && h.stt.local ? `${value} · gasta crédito: arranca npm run stt` : value, tone: paidFirst ? 'warn' : 'ok' }
+}
 
 const TONE: Record<Tone, string> = {
   ok: 'bg-green-400',
@@ -101,11 +136,7 @@ export function ReadyCheck({
   }
 
   let ear: { value: string; tone: Tone } = { value: 'Comprobando…', tone: 'busy' }
-  if (health) {
-    if (health.stt.local?.ok) ear = { value: `Whisper local (${health.stt.local.device === 'cuda' ? 'GPU' : 'CPU'}) · privado y gratis${health.stt.deepgram ? ', Deepgram de respaldo' : ''}`, tone: 'ok' }
-    else if (health.stt.deepgram) ear = { value: `Deepgram (nube)${health.stt.local ? ' · Whisper local apagado: npm run stt' : ''}`, tone: 'ok' }
-    else ear = { value: 'Sin transcripción en el servidor: usa el modo manual o arranca npm run stt.', tone: 'warn' }
-  }
+  if (health) ear = earRow(health)
 
   let ram: { value: string; tone: Tone } = { value: 'Comprobando…', tone: 'busy' }
   if (health) {

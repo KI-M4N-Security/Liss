@@ -164,6 +164,36 @@ ${transcript.slice(0, 9000)}
 """`
 }
 
+// ---------------------------------------------------------------------------
+// PROPOSAL DOCUMENT — the one-pager Fran sends after the calls, written from the dossier.
+// Price, product and facts come from the catalog; the client's story from their own words.
+// ---------------------------------------------------------------------------
+export function buildProposalDocPrompt(ctx: SalesContext, solutionId: string): string {
+  return `Eres Liss. Escribe la propuesta de una página que Fran enviará a este cliente después de sus reuniones.
+
+${contextBlock(ctx)}
+
+SOLUCIÓN ELEGIDA: ${solutionId || 'la que mejor encaje del catálogo'}
+
+REGLAS:
+- Usa SOLO hechos de la ficha y del catálogo. Si un dato no está, no lo inventes: ni cifras, ni plazos, ni resultados.
+- Su situación y lo que quiere, con sus propias palabras (las de la ficha). Habla de "tú", cercano y profesional.
+- El precio NO lo escribas: la página lo pone tal cual desde el catálogo.
+- Frases cortas. Nada de urgencias, superlativos ni emojis.
+${LANG_RULE}
+
+Devuelve SOLO este JSON:
+{
+  "headline": "título de la propuesta, centrado en lo que quiere conseguir (máx 12 palabras)",
+  "today": "su situación hoy y lo que le cuesta, 2-3 frases con sus palabras",
+  "goal": "lo que quiere conseguir, 1-2 frases con sus palabras",
+  "plan": [{"title": "paso corto", "detail": "qué se hace, en una frase"}] (exactamente 3),
+  "why": ["motivo real de por qué esto le sirve, sacado del catálogo o de la ficha"] (2-3),
+  "answers": ["respuesta breve a una duda que puso, si la hubo"] (0-2),
+  "next": "el siguiente paso concreto, una frase, una sola llamada a la acción"
+}`
+}
+
 function categoryList(mode: MeetingMode): string {
   return mode.categories.map((c) => c.id).join(', ')
 }

@@ -3,7 +3,7 @@
 - **Auth**: Supabase Auth (email/password)
 - **DB**: Supabase PostgreSQL + pgvector at `https://egcsxkqyavqarqocernu.supabase.co`
 - **LLM**: OpenRouter or local Ollama (Qwen3 4B Instruct for live; Nemotron still selectable) via `src/lib/llmServer.ts`; local falls back to OpenRouter
-- **STT**: local faster-whisper (`npm run stt`) → Deepgram → OpenRouter Whisper; Web Speech API as last resort
+- **STT**: `src/lib/sttChain.ts`, cheapest first: local faster-whisper (`npm run stt`) → Groq free tier (`GROQ_API_KEY`) → Deepgram credit → OpenRouter; Web Speech API for the mic as last resort
 - **Deploy**: Vercel
 - **Styling**: Dark premium theme, gold/amber accent (#F5A623), glassmorphism cards
 
@@ -49,9 +49,19 @@
   (method + tasks + context) and append-only conversation — don't put per-turn text before the conversation
 - `/api/live` actions `warm` / `next_q` / `reply` (streamed text) / `deep`; GET = ready check
 - Engine hook `src/hooks/useLiveCopilot.ts`; audio by sentence in `src/lib/segmentedRecorder.ts`
-- Local STT: `npm run stt` (faster-whisper small, CPU) at `STT_LOCAL_URL`; `/api/stt` falls back to Deepgram
+- Local STT: `npm run stt` (faster-whisper small, CPU) at `STT_LOCAL_URL`; `/api/stt` runs the chain in `lib/sttChain.ts`
+  (failed provider skipped for a while; minutes per provider shown in the ready check)
 - Design + numbers: `docs/liss-realtime.md`
 
 ## Routes
 - Pages: `/` (landing), `/login`, `/signup`, `/dashboard`, `/dashboard/brain`, `/dashboard/call`, `/dashboard/calls`, `/dashboard/clients`, `/dashboard/playbook`, `/dashboard/prep`, `/dashboard/settings`
 - API: `/api/chat`, `/api/brain`, `/api/calls`, `/api/calls/[id]`, `/api/upload`, `/api/transcribe`, `/api/stt`
+
+## After-call memory (v4)
+- When a sales call ends, `lib/callMemory.ts` writes the recap by itself (no button) and files it:
+  client dossier (`threeD`, vocabulary, `lastMeeting`: A/B, objections, decisores, next step, promised, follow-up)
+  + the call row (`calls.recap` incl. `clientId`, `summary`). `clientToPrompt` feeds `lastMeeting` to prep and live.
+- Historial (`/dashboard/calls`) opens each meeting: result, transcript as bubbles, "Sacar/Rehacer resultado".
+- Proposal one-pager `/propuesta/[id]` (outside the dashboard so it prints clean): draft from the dossier alone,
+  "Redactar con Liss" = `/api/chat` action `proposal_doc`; price always from the catalog; numbers not in the
+  dossier/catalog are flagged; any text editable in place; saved as `client.proposalDoc`.

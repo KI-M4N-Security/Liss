@@ -15,6 +15,7 @@ import { decodeBusinessHeader, profileToPrompt, DEFAULT_BUSINESS_PROFILE } from 
 import { chatComplete, chatStream, configProblem, ollamaStatus, resolveLLMConfig, safeJsonParse } from '@/lib/llmServer'
 import { deepTask, liveMessages, nextQuestionTask, replyTask, WARM_TASK, type LiveContext } from '@/lib/livePrompt'
 import { linesToTranscript, type LiveLine } from '@/lib/liveMethod'
+import { sttRevive, sttStatus } from '@/lib/sttChain'
 import {
   DETERMINISTIC_GATES,
   clientPhrases,
@@ -156,6 +157,9 @@ export async function GET(req: NextRequest) {
       : Promise.resolve(null),
   ])
   const freeGB = Math.round((os.freemem() / 1e9) * 10) / 10
+  // the local service answered: stop skipping it, so a freshly started `npm run stt` is used at once
+  if (sttLocal) sttRevive('local')
+  const chain = sttStatus()
   return NextResponse.json({
     provider: cfg.provider,
     model: cfg.model,
@@ -164,6 +168,7 @@ export async function GET(req: NextRequest) {
     stt: {
       local: sttLocal ? { ok: true, model: sttLocal.model, device: sttLocal.device } : sttUrl ? { ok: false } : null,
       deepgram: !!process.env.DEEPGRAM_API_KEY,
+      chain: chain.providers,
     },
     ram: { freeGB, totalGB: Math.round((os.totalmem() / 1e9) * 10) / 10 },
   })

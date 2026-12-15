@@ -17,6 +17,7 @@ import { setTranscriptionPrompt } from '@/lib/segmentedRecorder'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/providers'
 import { AfterCallPanel } from '@/components/call/AfterCallPanel'
+import { runCallRecap, worthRecapping } from '@/lib/callMemory'
 import { ModeSelector, ObjectiveTracker, NextMoveCard, PrepCheatSheet } from '@/components/call/SalesCopilot'
 import {
   PhaseRail, TalkMeter, ThreeDPanel, CoachQuestions, CoachAlert, ReinforceCard, MirrorPanel, SolutionMatch,
@@ -492,7 +493,7 @@ export default function CallPage() {
         },
         (error) => {
           if (sttFallbackRef.current) return
-          if (/not configured|401|403|Invalid credentials/i.test(error)) {
+          if (/not configured|401|403|Invalid credentials|Sin transcripción/i.test(error)) {
             sttFallbackRef.current = true
             deepgramCap.stop()
             try {
@@ -661,6 +662,20 @@ export default function CallPage() {
       if (state.coach?.solution.id) patch.recommendedSolutionId = state.coach.solution.id
       if (c && c.stage === 'nuevo') patch.stage = 'cualificacion'
       if (Object.keys(patch).length) updateClient(state.clientId, patch)
+    }
+
+    // The after-call result writes itself (dossier + Historial) while Fran says goodbye —
+    // nothing to remember to press, and it's there if he closes the panel.
+    const conversation = savedTranscript()
+    if (isSales && worthRecapping(conversation)) {
+      void runCallRecap({
+        userId: user?.id,
+        callId: state.callId,
+        modeId,
+        conversation,
+        clientId: state.clientId,
+        clientName: state.businessName || state.investorName || 'Cliente',
+      })
     }
 
     live.reset()

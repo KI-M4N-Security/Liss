@@ -40,6 +40,37 @@ export interface ClientHistoryEntry {
   verdict?: string
 }
 
+/** What the last meeting left on the table — read by the prep, the live copilot and the proposal. */
+export interface MeetingFacts {
+  date: string
+  mode: string
+  callId?: string
+  verdict?: string
+  /** where they are today, in their words */
+  situationA?: string
+  /** where they want to be */
+  situationB?: string
+  objections: string[]
+  decisores?: string
+  nextStep?: string
+  /** what Fran promised to send or do */
+  promised: string[]
+  followUp?: string
+}
+
+/** The one-pager Fran sends after the calls (/propuesta/[id]). Price always comes from the catalog. */
+export interface ProposalDoc {
+  solutionId: string
+  headline: string
+  today: string
+  goal: string
+  plan: { title: string; detail: string }[]
+  why: string[]
+  answers: string[]
+  next: string
+  generatedAt: string
+}
+
 export interface Client {
   id: string
   name: string
@@ -60,6 +91,8 @@ export interface Client {
   vocabulary: string[]
   recommendedSolutionId?: string
   prep?: ClientPrep
+  lastMeeting?: MeetingFacts
+  proposalDoc?: ProposalDoc
   history: ClientHistoryEntry[]
   updatedAt: string
 }
@@ -160,6 +193,19 @@ export function clientToPrompt(c: Client | undefined | null): string {
       : '',
     c.vocabulary.length ? `- Sus palabras y expresiones (úsalas): ${c.vocabulary.slice(0, 15).join(' · ')}` : '',
     c.history.length ? `- Última reunión (${c.history[0].mode}): ${c.history[0].summary.slice(0, 400)}` : '',
+    ...meetingFactsLines(c.lastMeeting),
   ]
   return lines.filter(Boolean).join('\n')
+}
+
+function meetingFactsLines(m: MeetingFacts | undefined): string[] {
+  if (!m) return []
+  return [
+    m.situationA ? `- Su situación hoy (dicho por él/ella): ${m.situationA.slice(0, 300)}` : '',
+    m.situationB ? `- Lo que quiere conseguir: ${m.situationB.slice(0, 300)}` : '',
+    m.objections.length ? `- Dudas que puso la última vez (resuélvelas antes de que salgan): ${m.objections.slice(0, 4).join(' · ')}` : '',
+    m.decisores ? `- Quién decide: ${m.decisores.slice(0, 200)}` : '',
+    m.nextStep ? `- Quedamos en: ${m.nextStep.slice(0, 200)}` : '',
+    m.promised.length ? `- Fran prometió: ${m.promised.slice(0, 4).join(' · ')}` : '',
+  ].filter(Boolean)
 }

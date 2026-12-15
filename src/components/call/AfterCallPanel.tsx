@@ -11,9 +11,10 @@ import { supabase } from '@/lib/supabase'
 import type { CallQuestion } from '@/types'
 import { useAuth } from '@/components/providers'
 import { getMode, type MeetingMode } from '@/lib/modes'
-import { llmHeaders, salesContextPayload } from '@/lib/llmClient'
+import { llmHeaders } from '@/lib/llmClient'
 import { loadSolutions } from '@/lib/solutions'
 import { normalizeThreeD, type ThreeD } from '@/lib/salesMethod'
+import { runCallRecap } from '@/lib/callMemory'
 import { useClientStore, newClient } from '@/stores/clientStore'
 import { useCallStore } from '@/stores/callStore'
 import { ThreeDPanel } from '@/components/call/LiveCoach'
@@ -116,44 +117,27 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
   const { user } = useAuth()
   const updateClient = useClientStore((s) => s.update)
   const addClient = useClientStore((s) => s.add)
-  const addVocabulary = useClientStore((s) => s.addVocabulary)
-  const addHistory = useClientStore((s) => s.addHistory)
-  const [savedClientId, setSavedClientId] = useState<string | null>(clientId || null)
+  // written by lib/callMemory the moment the call ended; this tab only shows it
+  const recap = useCallStore((s) => s.recap)
+  const loading = recap.status === 'running'
+  const recapType = recap.status === 'done' ? recap.type || mode.recapType : ''
+  const data = recap.status === 'done' ? recap.data || {} : null
+  const savedClientId = recap.clientId || clientId || null
+  const [copied, setCopied] = useState(false)
+  const [followUp, setFollowUp] = useState('')
+  const [followUpFor, setFollowUpFor] = useState<unknown>(null)
+  // a fresh result brings its own message; after that the textarea is Fran's to edit
+  if (data && followUpFor !== data) {
+    setFollowUpFor(data)
+    setFollowUp(typeof data.followUpMessage === 'string' ? data.followUpMessage : '')
+  }
 
   /** Ensure there's a dossier for this client (creates one from the meeting if needed). */
   function ensureClient(): string {
-    if (savedClientId) return savedClientId
+    if (savedClientId && useClientStore.getState().clients.some((c) => c.id === savedClientId)) return savedClientId
     const c = newClient({ name: clientName || 'Cliente', stage: 'cualificacion' })
     addClient(c)
-    setSavedClientId(c.id)
     return c.id
-  }
-
-  function saveToClient(json: { type?: string; data?: Record<string, unknown> }) {
-    const d = json.data || {}
-    const id = ensureClient()
-    const vocab = Array.isArray(d.vocabulary) ? (d.vocabulary as string[]) : []
-    if (vocab.length) addVocabulary(id, vocab)
-    if (json.type === 'threed') {
-      const t = d as ThreeDData
-      updateClient(id, {
-        threeD: normalizeThreeD(t.threeD),
-        ...(t.solution?.id ? { recommendedSolutionId: t.solution.id } : {}),
-        ...(t.verdict === 'DESCARTAR' ? { stage: 'perdido' as const } : {}),
-      })
-      addHistory(id, {
-        date: new Date().toISOString(),
-        mode: mode.label,
-        verdict: t.verdict,
-        summary: [t.situationA && `Hoy: ${t.situationA}`, t.situationB && `Quiere: ${t.situationB}`, t.nextStep && `Siguiente: ${t.nextStep}`].filter(Boolean).join(' · '),
-      })
-    } else if (json.type === 'proposal') {
-      const p = d as ProposalData
-      if (p.outcome === 'cerrado') updateClient(id, { stage: 'cliente' })
-      addHistory(id, { date: new Date().toISOString(), mode: mode.label, verdict: p.outcome, summary: p.summary || '' })
-    } else if (json.type === 'brief') {
-      addHistory(id, { date: new Date().toISOString(), mode: mode.label, summary: String(d.summary || '') })
-    }
   }
 
   /** 3D complete → move the client to the proposal call, prefilled. */
@@ -170,49 +154,16 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
     if (c?.web) st.setPreviewUrl(c.web)
     toast.success('Lista la llamada de propuesta. Liss ya tiene sus 3D y sus palabras.')
   }
-  const [loading, setLoading] = useState(false)
-  const [recapType, setRecapType] = useState<string>('')
-  const [data, setData] = useState<Record<string, unknown> | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [followUp, setFollowUp] = useState('')
 
-  async function generate() {
-    setLoading(true)
-    try {
-      const convo = conversationFrom(transcript, timeline)
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: await getLLMHeaders(user),
-        body: JSON.stringify({ action: 'recap', mode: mode.id, transcript: convo, ctx: salesContextPayload(savedClientId) }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'recap failed')
-      setRecapType(json.type || mode.recapType)
-      setData(json.data || {})
-      if ((json.type === 'proposal' || json.type === 'threed') && json.data?.followUpMessage) setFollowUp(json.data.followUpMessage)
-      saveToClient(json)
-      if (callId) {
-        // keep the walk-away artifact with the meeting in Historial
-        void getLLMHeaders(user).then((headers) =>
-          fetch(`/api/calls/${callId}`, {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({
-              recap: { type: json.type || mode.recapType, data: json.data || {} },
-              summary:
-                typeof json.data?.summary === 'string'
-                  ? json.data.summary
-                  : json.type === 'threed'
-                    ? [json.data?.verdict, json.data?.situationA].filter(Boolean).join(' · ')
-                    : undefined,
-            }),
-          }).catch(() => {}),
-        )
-      }
-    } catch {
-      toast.error('No se pudo generar el resultado')
-    }
-    setLoading(false)
+  function generate() {
+    void runCallRecap({
+      userId: user?.id,
+      callId,
+      modeId: mode.id,
+      conversation: conversationFrom(transcript, timeline),
+      clientId: savedClientId,
+      clientName,
+    })
   }
 
   if (!data) {
@@ -223,6 +174,8 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
           {mode.recapType === 'brief' && 'Genera el brief con todo lo que se habló para construir la web.'}
           {mode.recapType === 'proposal' && 'Genera el resultado del cierre y el mensaje de seguimiento.'}
         </p>
+        {recap.status === 'error' && <p className="text-xs text-destructive">No se pudo escribir el resultado. Revisa que el modelo esté listo y vuelve a intentarlo.</p>}
+        {loading && <p className="text-xs text-gold">Liss está escribiendo el resultado y guardándolo en la ficha del cliente…</p>}
         <button onClick={generate} disabled={loading}
           className="gold-gradient text-primary-foreground font-semibold px-4 py-2.5 rounded-xl text-sm flex items-center gap-2 disabled:opacity-50">
           {loading ? <><div className="w-4 h-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" /> Generando…</> : <><Sparkles className="w-4 h-4" /> Generar resultado</>}
@@ -241,10 +194,18 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
             <Award className="w-4 h-4" /> {d.verdict === 'PROPUESTA' ? 'Tiene las 3D → propuesta' : d.verdict === 'DESCARTAR' ? 'Descartar' : 'Nutrir'}
           </div>
           {d.verdict === 'PROPUESTA' && (
-            <button onClick={promoteToProposal}
-              className="gold-gradient text-primary-foreground font-semibold px-4 py-2 rounded-xl text-sm">
-              Preparar llamada de propuesta →
-            </button>
+            <div className="flex items-center gap-2">
+              {savedClientId && (
+                <a href={`/propuesta/${encodeURIComponent(savedClientId)}`} target="_blank" rel="noreferrer"
+                  className="glass-card text-sm px-4 py-2 rounded-xl hover:bg-white/[0.04]">
+                  Ver propuesta escrita
+                </a>
+              )}
+              <button onClick={promoteToProposal}
+                className="gold-gradient text-primary-foreground font-semibold px-4 py-2 rounded-xl text-sm">
+                Preparar llamada de propuesta →
+              </button>
+            </div>
           )}
         </div>
 
@@ -322,7 +283,9 @@ function RecapTab({ mode, transcript, timeline, clientId, clientName, onClose, c
             {copied ? <><Check className="w-3 h-3 text-green-400" /> Copiado</> : <><Copy className="w-3 h-3" /> Copiar mensaje</>}
           </button>
         </div>
-        <p className="text-[11px] text-muted-foreground/60">Guardado en la ficha del cliente.</p>
+        <p className="text-[11px] text-muted-foreground/60">
+          Guardado en la ficha del cliente{savedClientId ? <> · <a href={`/dashboard/clients?id=${encodeURIComponent(savedClientId)}`} className="text-gold hover:underline">abrir ficha</a></> : null}.
+        </p>
       </div>
     )
   }
