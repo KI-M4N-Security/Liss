@@ -13,6 +13,7 @@ import {
   parseNextDate,
   twinshotBase,
   twinshotPromptLines,
+  SEGMENT_LABEL,
 } from './twinshot.ts'
 
 const RAW = {
@@ -172,4 +173,9 @@ test('call report body', () => {
   assert.equal(quick.summary, 'No contestó')
   assert.equal(quick.threed, null)
   assert.equal(quick.next_date, null)
+})
+
+test('web segment reads in Spanish, unknown shows nothing', () => {
+  assert.equal(SEGMENT_LABEL.none, 'sin web')
+  assert.equal(SEGMENT_LABEL.unknown, undefined)
 })

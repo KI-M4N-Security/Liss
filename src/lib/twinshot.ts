@@ -213,6 +213,14 @@ export function dossierToPrep(d: TwinShotDossier, catalogIds: string[], now = ne
 }
 
 /** The dossier, compact, for the client prompt (prep, live copilot, proposal). */
+/** TwinShot's web segment (none|weak|polish|strong|unknown) in plain Spanish; '' when unknown. */
+export const SEGMENT_LABEL: Record<string, string> = {
+  none: 'sin web',
+  weak: 'web flojita',
+  polish: 'web mejorable',
+  strong: 'web buena',
+}
+
 export function twinshotPromptLines(t: TwinShotLink | undefined): string[] {
   if (!t) return []
   const ladder = [t.offer.entry && `entrada ${t.offer.entry.name} (${t.offer.entry.price})`, t.offer.real && `después ${t.offer.real.name} (${t.offer.real.price})`]

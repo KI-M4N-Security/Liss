@@ -3,11 +3,11 @@
 // What TwinShot found before the call — research, not the client's words.
 
 import { ExternalLink } from 'lucide-react'
-import type { TwinShotLink } from '@/lib/twinshot'
+import { SEGMENT_LABEL, type TwinShotLink } from '@/lib/twinshot'
 import { TwinShotStatusLine } from '@/components/call/TwinShotReport'
 
 export function TwinShotCard({ t }: { t: TwinShotLink }) {
-  const badges = [t.tier && `Tier ${t.tier}`, t.shot !== null && `Shot ${t.shot}`, t.channel && `Canal: ${t.channel}`, t.segment && t.segment !== 'unknown' && `Web: ${t.segment}`].filter(Boolean) as string[]
+  const badges = [t.tier && `Tier ${t.tier}`, t.shot !== null && `Shot ${t.shot}`, t.channel && `Canal: ${t.channel}`, SEGMENT_LABEL[t.segment] && `Web: ${SEGMENT_LABEL[t.segment]}`].filter(Boolean) as string[]
   return (
     <div className="glass-card rounded-2xl p-5 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
