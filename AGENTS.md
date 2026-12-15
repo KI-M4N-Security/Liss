@@ -2,8 +2,8 @@
 - **Stack**: Next.js 16, TypeScript strict, Tailwind v4, shadcn/ui
 - **Auth**: Supabase Auth (email/password)
 - **DB**: Supabase PostgreSQL + pgvector at `https://egcsxkqyavqarqocernu.supabase.co`
-- **LLM**: OpenRouter or local Ollama (Nemotron 3 Nano 4B) via `src/lib/llmServer.ts`; default openrouter/free; local falls back to OpenRouter
-- **STT**: Web Speech API (browser-native) + OpenRouter Whisper (tab audio)
+- **LLM**: OpenRouter or local Ollama (Qwen3 4B Instruct for live; Nemotron still selectable) via `src/lib/llmServer.ts`; local falls back to OpenRouter
+- **STT**: local faster-whisper (`npm run stt`) → Deepgram → OpenRouter Whisper; Web Speech API as last resort
 - **Deploy**: Vercel
 - **Styling**: Dark premium theme, gold/amber accent (#F5A623), glassmorphism cards
 
@@ -42,6 +42,15 @@
 - `/api/chat` actions: `coach` (live tick), `prep_client`, `recap` (`threed` for Cualificación), plus legacy ones
 - Audio: self-contained 6 s segments (`src/lib/segmentedRecorder.ts`) — never re-send the accumulated recording
 - Design: `docs/liss-sales-copilot.md`; status: `docs/BUILD_LOG.md`
+
+## Real-time engine (v3)
+- Live model: Ollama `qwen3:4b-instruct-2507-q4_K_M` (plain transformer → appending one line costs ~0.2 s prefill)
+- Instant layer `src/lib/liveMethod.ts` (no model); prompts `src/lib/livePrompt.ts` keep a FIXED prefix
+  (method + tasks + context) and append-only conversation — don't put per-turn text before the conversation
+- `/api/live` actions `warm` / `next_q` / `reply` (streamed text) / `deep`; GET = ready check
+- Engine hook `src/hooks/useLiveCopilot.ts`; audio by sentence in `src/lib/segmentedRecorder.ts`
+- Local STT: `npm run stt` (faster-whisper small, CPU) at `STT_LOCAL_URL`; `/api/stt` falls back to Deepgram
+- Design + numbers: `docs/liss-realtime.md`
 
 ## Routes
 - Pages: `/` (landing), `/login`, `/signup`, `/dashboard`, `/dashboard/brain`, `/dashboard/call`, `/dashboard/calls`, `/dashboard/clients`, `/dashboard/playbook`, `/dashboard/prep`, `/dashboard/settings`

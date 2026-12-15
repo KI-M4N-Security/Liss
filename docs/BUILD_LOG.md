@@ -3,9 +3,21 @@
 Branch `feat/liss-sales-copilot`. Never push, never deploy, never touch live Supabase data.
 Verification rule: after every wave `npm run build` and `npm run lint` must stay clean (0 errors).
 
-## Status: WAVE 4 "superpowers" — built, build clean, NOT yet verified against a live model or in the logged-in UI.
+## Status: WAVE 5 "real-time" — built, build + lint clean, verified typed in the logged-in UI; live voice not yet tested.
 
-## WAVE 4 — sales superpowers (this wave)
+## WAVE 5 — real-time (built, build + lint clean, verified typed in the app)
+Design and measurements: `docs/liss-realtime.md` §6.
+- Live model → Qwen3-4B-Instruct-2507 (incremental prefill 0.15–0.3 s vs 4.6 s on Nemotron's hybrid layers).
+- Three speeds: instant method layer in the browser (`lib/liveMethod.ts`), event-driven micro-tasks with a fixed
+  prompt prefix + streaming + abort (`/api/live`, `hooks/useLiveCopilot.ts`), deep 3D pass only in pauses.
+- Replaced the 20 s `refreshCoach` poll and per-utterance `detectQuestion` LLM call for sales meetings (legacy
+  `/api/chat` actions kept; non-sales modes still use `detectQuestion`).
+- Reply card streams the answer; invented figures are flagged; ready check + freshness badge.
+- Audio by sentence (AudioWorklet VAD) for mic and tab, results in spoken order; local Whisper service
+  `tools/stt-local` tried first in `/api/stt`.
+- Measured in app: client line → next question 1.0–1.3 s; first word of a reply ~0.4 s.
+
+## WAVE 4 — sales superpowers
 Source of the method: Fran's doc "Estructura 4 fases llamada de venta…" + the 3D rule.
 See `docs/liss-sales-copilot.md` §8 for the design.
 - `lib/salesMethod.ts` — the 4 phases (talk targets, gates, reference questions), 3D rule, method rules.

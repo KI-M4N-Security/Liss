@@ -274,11 +274,11 @@ const MONEY = /(\d+[.,]?\d*\s*(€|euros?|eur)|euros|presupuesto|al mes|invertir
 const D_SIGNALS: Record<ThreeDKey, RegExp> = {
   dinero: MONEY,
   deseo: /\b(quiero|quisiera|me gustar[ií]a|ojal[aá]|tranquil|so[nñ]ar|prioridad)\b|^\W*(un |una )?(siete|ocho|nueve|diez|[7-9]|10)\b/i,
-  dolor: /\b(pierdo|perdemos|se nos escapa|se escapan|no puedo|no podemos|no llego|no damos abasto|(?<!sin )problema|me cuesta|nos cuesta|no la toca nadie|no funciona)\b/i,
+  dolor: /\b(pierdo|perdemos|se (?:me |nos |te )?escapan?|no puedo|no podemos|no (?:llego|llegamos)|no (?:doy|damos) abasto|(?<!sin )problema|me cuesta|nos cuesta|no la toca nadie|no funciona)\b/i,
 }
 
 /** The client's own sentence that carries this D, newest first. */
-function literalFor(key: ThreeDKey, transcript: string): string {
+export function literalFor(key: ThreeDKey, transcript: string): string {
   const sentences = clientText(transcript).split(/(?<=[.!?…;])\s+|\n/).reverse()
   return (sentences.find((s) => D_SIGNALS[key].test(s)) || '').trim().slice(0, 160)
 }

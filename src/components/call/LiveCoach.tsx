@@ -316,3 +316,74 @@ export function SolutionMatch({ match, catalog }: { match: { id: string; fit: nu
     </div>
   )
 }
+
+// ---------------------------------------------------------------------------
+// Live reply: the client just asked / pushed back → what Fran says, written as it arrives
+// ---------------------------------------------------------------------------
+export function LiveReplyCard({
+  said, answer, prepared, objection, streaming, flags = [],
+}: {
+  said: string
+  answer: string
+  prepared: string
+  flags?: string[]
+  objection: boolean
+  streaming: boolean
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={`glass-card rounded-2xl p-4 ${objection ? 'border-orange-400/30 bg-orange-400/[0.04]' : 'border-sky-400/30 bg-sky-400/[0.04]'}`}
+    >
+      <div className="flex items-center gap-2 mb-2">
+        <Ear className={`w-3.5 h-3.5 ${objection ? 'text-orange-300' : 'text-sky-300'}`} />
+        <span className={`text-[10px] font-bold uppercase tracking-wider ${objection ? 'text-orange-300' : 'text-sky-300'}`}>
+          {objection ? 'Objeción · responde así' : 'Te pregunta · responde así'}
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground italic mb-2">«{said}»</p>
+      <p className="text-base font-semibold leading-snug min-h-[1.5rem]">
+        {answer}
+        {streaming && <span className="inline-block w-[2px] h-4 bg-gold ml-0.5 align-middle animate-pulse" />}
+        {!answer && !streaming && <span className="text-muted-foreground text-sm font-normal">…</span>}
+      </p>
+      {flags.map((f) => (
+        <p key={f} className="text-[11px] text-orange-300 mt-1.5 flex items-start gap-1.5">
+          <AlertTriangle className="w-3 h-3 mt-0.5 flex-shrink-0" />{f}
+        </p>
+      ))}
+      {prepared && (
+        <p className="text-xs text-muted-foreground mt-2 border-t border-border/40 pt-2">
+          <span className="text-gold font-medium">De tu banco de respuestas:</span> {prepared}
+        </p>
+      )}
+    </motion.div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Freshness: is what Fran sees about what was just said?
+// ---------------------------------------------------------------------------
+export function LivePulseBadge({
+  lastLineAt, lastAnswerAt, busy, lastMs,
+}: {
+  lastLineAt: number
+  lastAnswerAt: number
+  busy: 'reply' | 'next' | 'deep' | null
+  lastMs: number | null
+}) {
+  const behind = lastLineAt > lastAnswerAt && (busy === 'reply' || busy === 'next')
+  const label = !lastLineAt
+    ? 'Escuchando'
+    : behind
+      ? busy === 'reply' ? 'Preparando la respuesta…' : 'Pensando la siguiente…'
+      : `Al día${lastMs ? ` · ${(lastMs / 1000).toFixed(1).replace('.', ',')} s` : ''}`
+  return (
+    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground" title="Tiempo que tardó Liss en ponerse al día con la última frase">
+      <span className={`w-1.5 h-1.5 rounded-full ${behind ? 'bg-gold animate-pulse' : 'bg-green-400'}`} />
+      {label}
+      {busy === 'deep' && !behind && <span className="text-muted-foreground/50">· leyendo las 3D</span>}
+    </div>
+  )
+}

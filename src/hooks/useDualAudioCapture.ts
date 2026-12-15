@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback } from 'react'
-import { startSegmentedRecorder, type SegmentedRecorder } from '@/lib/segmentedRecorder'
+import { getTranscriptionPrompt, inOrder, startSpeechRecorder, type SegmentedRecorder } from '@/lib/segmentedRecorder'
 import { transcribeSegment } from '@/hooks/useDeepgramCapture'
 
 export function useDualAudioCapture() {
@@ -58,22 +58,31 @@ export function useDualAudioCapture() {
       }
       updateLevel()
 
-      // Self-contained segments: each is transcribed exactly once (no duplicated text).
-      recorderRef.current = startSegmentedRecorder(audioStream, {
-        segmentMs: 6000,
-        silenceThreshold: 0.02,
-        takePeakLevel: () => {
-          const p = peakRef.current
-          peakRef.current = 0
-          return p
-        },
-        onSegment: async (blob) => {
-          try {
-            const result = await transcribeSegment(blob, 'tab')
-            if (!('error' in result) && result.text) onTranscribed(result.text)
-          } catch {}
-        },
+      // One sentence per segment, transcribed once, handed out in the order it was said.
+      const order = inOrder<string>(onTranscribed)
+      const send = async (blob: Blob) => {
+        const release = order.take()
+        try {
+          const result = await transcribeSegment(blob, 'tab', getTranscriptionPrompt())
+          release('error' in result || !result.text ? null : result.text)
+        } catch {
+          release(null)
+        }
+      }
+      recorderRef.current = await startSpeechRecorder(audioStream, {
+        onSegment: (blob) => void send(blob),
         onError: () => setError('MediaRecorder error'),
+        fallback: {
+          segmentMs: 6000,
+          silenceThreshold: 0.02,
+          takePeakLevel: () => {
+            const p = peakRef.current
+            peakRef.current = 0
+            return p
+          },
+          onSegment: (blob) => void send(blob),
+          onError: () => setError('MediaRecorder error'),
+        },
       })
       setIsCapturingTab(true)
     } catch (err: unknown) {

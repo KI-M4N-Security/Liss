@@ -9,8 +9,8 @@ import { loadLLMSettings, LLM_STORAGE_KEY, type LLMSettings, type ProviderId } f
 type LLMConfig = LLMSettings
 
 const presetModels: { provider: ProviderId; model: string; label: string; note: string }[] = [
-  { provider: 'ollama', model: 'nemotron-3-nano:4b', label: 'Nemotron 3 Nano 4B', note: 'Local (W:) · privado y gratis' },
-  { provider: 'ollama', model: 'llama3.2:latest', label: 'Llama 3.2', note: 'Local · ligero' },
+  { provider: 'ollama', model: 'qwen3:4b-instruct-2507-q4_K_M', label: 'Qwen3 4B Instruct', note: 'Local (W:) · el más rápido en directo' },
+  { provider: 'ollama', model: 'nemotron-3-nano:4b', label: 'Nemotron 3 Nano 4B', note: 'Local (W:) · más lento en directo' },
   { provider: 'openrouter', model: 'openrouter/free', label: 'Auto (mejor gratis)', note: 'OpenRouter · nube' },
   { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B', note: 'OpenRouter · nube' },
   { provider: 'openrouter', model: 'deepseek/deepseek-v4-flash:free', label: 'DeepSeek V4 Flash', note: 'OpenRouter · nube' },
@@ -85,7 +85,7 @@ export default function SettingsPage() {
         <div className="grid grid-cols-2 gap-2">
           {([['ollama', 'Local (Ollama)', Cpu], ['openrouter', 'Nube (OpenRouter)', Cloud]] as const).map(([id, label, Icon]) => (
             <button key={id}
-              onClick={() => setConfig({ ...config, provider: id, model: id === 'ollama' ? 'nemotron-3-nano:4b' : 'openrouter/free' })}
+              onClick={() => setConfig({ ...config, provider: id, model: id === 'ollama' ? 'qwen3:4b-instruct-2507-q4_K_M' : 'openrouter/free' })}
               className={`glass-card rounded-xl p-3 text-sm flex items-center gap-2 border transition ${config.provider === id ? 'border-gold/40 bg-gold/5 text-gold' : 'border-transparent hover:bg-white/[0.03]'}`}>
               <Icon className="w-4 h-4" /> {label}
             </button>

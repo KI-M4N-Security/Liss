@@ -24,13 +24,34 @@ async function fallbackWhisper(audioBuffer: Buffer, mimeType: string): Promise<s
   return data.text || ''
 }
 
+/**
+ * Local Whisper (tools/stt-local, `npm run stt`): free, private, ~1-2 s per sentence on the CPU.
+ * Returns null when it isn't running or fails, so the caller moves on to Deepgram.
+ * A service that is down is skipped for 30 s instead of costing a timeout per sentence.
+ */
+let localDownUntil = 0
+async function localWhisper(audio: Buffer, mime: string, language: string, prompt: string): Promise<{ text: string; ms: number } | null> {
+  const base = process.env.STT_LOCAL_URL
+  if (!base || Date.now() < localDownUntil) return null
+  try {
+    const qs = new URLSearchParams({ lang: language.slice(0, 2), ...(prompt ? { prompt } : {}) })
+    const res = await fetch(`${base.replace(/\/$/, '')}/transcribe?${qs}`, {
+      method: 'POST',
+      headers: { 'Content-Type': mime },
+      body: new Uint8Array(audio),
+      signal: AbortSignal.timeout(12000),
+    })
+    if (!res.ok) throw new Error(String(res.status))
+    const data = await res.json()
+    return { text: String(data.text || '').trim(), ms: Number(data.ms) || 0 }
+  } catch {
+    localDownUntil = Date.now() + 30000
+    return null
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.DEEPGRAM_API_KEY
-    if (!apiKey) {
-      return NextResponse.json({ error: 'Deepgram API key not configured' }, { status: 400 })
-    }
-
     const formData = await req.formData()
     const audioFile = formData.get('audio') as File | null
     if (!audioFile) {
@@ -46,6 +67,21 @@ export async function POST(req: NextRequest) {
     const language = /^[a-z]{2}(-[A-Z]{2})?$/.test(requestedLang)
       ? requestedLang
       : process.env.DEEPGRAM_LANGUAGE || 'es'
+
+    // 1) local Whisper, primed with names it would otherwise misspell (business, client)
+    const prompt = String(formData.get('prompt') || '').slice(0, 300)
+    const local = await localWhisper(audioBuffer, cleanMime, language, prompt)
+    if (local) {
+      return NextResponse.json({ text: local.text, confidence: 0.9, words: [], source: 'local', ms: local.ms })
+    }
+
+    // 2) Deepgram, 3) cloud Whisper
+    const apiKey = process.env.DEEPGRAM_API_KEY
+    if (!apiKey) {
+      const fallback = await fallbackWhisper(audioBuffer, mimeType)
+      if (fallback) return NextResponse.json({ text: fallback, confidence: 0, words: [], fallback: 'whisper' })
+      return NextResponse.json({ error: 'No STT available: start the local one (npm run stt) or set DEEPGRAM_API_KEY' }, { status: 400 })
+    }
 
     const params = new URLSearchParams({
       model: 'nova-2',

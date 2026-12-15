@@ -17,8 +17,13 @@ export const LLM_STORAGE_KEY = 'liss-llm-config'
 // Build-time default (NEXT_PUBLIC_LLM_PROVIDER=ollama makes the local model the out-of-the-box choice).
 const DEFAULT_PROVIDER: ProviderId = process.env.NEXT_PUBLIC_LLM_PROVIDER === 'ollama' ? 'ollama' : 'openrouter'
 
+export const LOCAL_LIVE_MODEL = 'qwen3:4b-instruct-2507-q4_K_M'
+/** The previous local default: moved once to the faster live model (see docs/liss-realtime.md). */
+const OLD_LOCAL_DEFAULT = 'nemotron-3-nano:4b'
+const MIGRATION_KEY = 'liss-llm-migrated-qwen'
+
 export function defaultModelFor(provider: ProviderId): string {
-  return provider === 'ollama' ? 'nemotron-3-nano:4b' : 'openrouter/free'
+  return provider === 'ollama' ? LOCAL_LIVE_MODEL : 'openrouter/free'
 }
 
 export const DEFAULT_LLM_SETTINGS: LLMSettings = {
@@ -35,6 +40,11 @@ export function loadLLMSettings(): LLMSettings {
     const parsed = JSON.parse(raw) as Partial<LLMSettings>
     const provider: ProviderId =
       parsed.provider === 'ollama' || parsed.provider === 'openrouter' ? parsed.provider : DEFAULT_PROVIDER
+    if (parsed.model === OLD_LOCAL_DEFAULT && !localStorage.getItem(MIGRATION_KEY)) {
+      parsed.model = LOCAL_LIVE_MODEL
+      localStorage.setItem(LLM_STORAGE_KEY, JSON.stringify({ ...parsed, provider }))
+      localStorage.setItem(MIGRATION_KEY, '1')
+    }
     return {
       provider,
       model: parsed.model || defaultModelFor(provider),

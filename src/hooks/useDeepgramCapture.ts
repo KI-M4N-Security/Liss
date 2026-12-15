@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
-import { startSegmentedRecorder, type SegmentedRecorder } from '@/lib/segmentedRecorder'
+import { getTranscriptionPrompt, inOrder, startSpeechRecorder, type SegmentedRecorder } from '@/lib/segmentedRecorder'
 
 interface DeepgramResult {
   text: string
@@ -8,9 +8,10 @@ interface DeepgramResult {
 }
 
 /** Posts one self-contained audio segment to /api/stt and returns its text. */
-export async function transcribeSegment(blob: Blob, name: string): Promise<{ text: string; confidence: number } | { error: string }> {
+export async function transcribeSegment(blob: Blob, name: string, prompt = ''): Promise<{ text: string; confidence: number } | { error: string }> {
   const formData = new FormData()
   formData.append('audio', blob, `${name}-${Date.now()}.webm`)
+  if (prompt) formData.append('prompt', prompt)
   const res = await fetch('/api/stt', { method: 'POST', body: formData })
   if (!res.ok) {
     const errData = await res.json().catch(() => ({ error: 'STT error' }))
@@ -61,31 +62,40 @@ export function useDeepgramCapture() {
       updateLevel()
 
       peakRef.current = 0
-      recorderRef.current = startSegmentedRecorder(stream, {
-        segmentMs: 6000,
-        takePeakLevel: () => {
-          const p = peakRef.current
-          peakRef.current = 0
-          return p
-        },
-        onSegment: async (blob) => {
-          try {
-            const result = await transcribeSegment(blob, 'mic')
-            if ('error' in result) {
-              console.error('[deepgram]', result.error)
-              onErrorRef.current?.(result.error)
-              return
-            }
-            if (result.text) {
-              onResultRef.current?.({ text: result.text, confidence: result.confidence, isFinal: true })
-            }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'STT request failed'
-            console.error('[deepgram]', msg)
-            onErrorRef.current?.(msg)
+      // Results go out in the order things were said, even if a short sentence transcribes first.
+      const order = inOrder<DeepgramResult>((r) => onResultRef.current?.(r))
+      const send = async (blob: Blob) => {
+        const release = order.take()
+        try {
+          const result = await transcribeSegment(blob, 'mic', getTranscriptionPrompt())
+          if ('error' in result) {
+            release(null)
+            console.error('[stt]', result.error)
+            onErrorRef.current?.(result.error)
+            return
           }
-        },
+          release(result.text ? { text: result.text, confidence: result.confidence, isFinal: true } : null)
+        } catch (err) {
+          release(null)
+          const msg = err instanceof Error ? err.message : 'STT request failed'
+          console.error('[stt]', msg)
+          onErrorRef.current?.(msg)
+        }
+      }
+      // One sentence per segment (ends on a ~0.6 s pause); fixed 6 s windows if AudioWorklet is missing.
+      recorderRef.current = await startSpeechRecorder(stream, {
+        onSegment: (blob) => void send(blob),
         onError: (msg) => onErrorRef.current?.(msg),
+        fallback: {
+          segmentMs: 6000,
+          takePeakLevel: () => {
+            const p = peakRef.current
+            peakRef.current = 0
+            return p
+          },
+          onSegment: (blob) => void send(blob),
+          onError: (msg) => onErrorRef.current?.(msg),
+        },
       })
       setIsRecording(true)
     } catch (err) {

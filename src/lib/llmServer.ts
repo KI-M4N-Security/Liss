@@ -27,12 +27,16 @@ export interface ChatOptions {
   json?: boolean
   maxTokens?: number
   temperature?: number
+  /** cancels the request (and the local generation) when the caller goes away */
+  signal?: AbortSignal
 }
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1'
 const OPENROUTER_DEFAULT_MODEL = 'openrouter/free'
 
-export const OLLAMA_DEFAULT_MODEL = 'nemotron-3-nano:4b'
+// Qwen3-4B-Instruct (2507): plain transformer, so a growing conversation re-reads only the new
+// line (0.15–0.3 s on a GTX 1660) instead of ~1000 tokens on the hybrid Nemotron (4.6 s).
+export const OLLAMA_DEFAULT_MODEL = 'qwen3:4b-instruct-2507-q4_K_M'
 
 function ollamaBase(): string {
   return (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').replace(/\/+$/, '')
@@ -75,6 +79,7 @@ export function configProblem(cfg: LLMConfig): string | null {
 
 async function callOpenRouter(messages: ChatMessage[], apiKey: string, model: string, opts: ChatOptions): Promise<string> {
   const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    signal: opts.signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -99,21 +104,10 @@ async function callOpenRouter(messages: ChatMessage[], apiKey: string, model: st
 async function callOllama(messages: ChatMessage[], model: string, opts: ChatOptions, withThink = true): Promise<string> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), Number(process.env.OLLAMA_TIMEOUT_MS || 90000))
+  const onAbort = () => controller.abort()
+  opts.signal?.addEventListener('abort', onAbort)
   try {
-    const body: Record<string, unknown> = {
-      model,
-      messages,
-      stream: false,
-      keep_alive: '30m',
-      options: {
-        temperature: opts.temperature ?? 0.4,
-        num_ctx: Number(process.env.OLLAMA_NUM_CTX || 8192),
-        num_predict: opts.maxTokens ?? 1024,
-      },
-    }
-    // Nemotron / Qwen3 etc. "think" by default — far too slow for a live call.
-    if (withThink) body.think = false
-    if (opts.json) body.format = 'json'
+    const body = ollamaBody(messages, model, opts, withThink, false)
 
     const res = await fetch(`${ollamaBase()}/api/chat`, {
       method: 'POST',
@@ -133,6 +127,111 @@ async function callOllama(messages: ChatMessage[], model: string, opts: ChatOpti
     return content
   } finally {
     clearTimeout(timeout)
+    opts.signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+function ollamaBody(messages: ChatMessage[], model: string, opts: ChatOptions, withThink: boolean, stream: boolean) {
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream,
+    keep_alive: '30m',
+    options: {
+      temperature: opts.temperature ?? 0.4,
+      num_ctx: Number(process.env.OLLAMA_NUM_CTX || 8192),
+      num_predict: opts.maxTokens ?? 1024,
+    },
+  }
+  // Nemotron / Qwen3 etc. "think" by default — far too slow for a live call.
+  if (withThink) body.think = false
+  if (opts.json) body.format = 'json'
+  return body
+}
+
+function isAbort(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'AbortError' || /aborted/i.test(err.message))
+}
+
+/**
+ * Streams the reply token by token (live answers appear while they are being written).
+ * Ollama: NDJSON. OpenRouter: SSE. Stops the generation as soon as `signal` aborts.
+ */
+export async function* chatStream(cfg: LLMConfig, messages: ChatMessage[], opts: ChatOptions = {}): AsyncGenerator<string> {
+  if (cfg.provider === 'ollama') {
+    const res = await fetch(`${ollamaBase()}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ollamaBody(messages, cfg.model, opts, true, true)),
+      signal: opts.signal,
+    })
+    if (!res.ok || !res.body) throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 200)}`)
+    yield* readLines(res.body, (line) => {
+      const j = JSON.parse(line)
+      if (j.error) throw new Error(`Ollama error: ${j.error}`)
+      return j.message?.content || ''
+    })
+    return
+  }
+  const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    method: 'POST',
+    signal: opts.signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cfg.apiKey}`,
+      'HTTP-Referer': 'https://liss.app',
+      'X-Title': 'Liss',
+    },
+    body: JSON.stringify({ model: cfg.model, messages, stream: true, max_tokens: opts.maxTokens ?? 512, temperature: opts.temperature ?? 0.5 }),
+  })
+  if (!res.ok || !res.body) throw new Error(`LLM error: ${(await res.text()).slice(0, 200)}`)
+  yield* readLines(res.body, (line) => {
+    if (!line.startsWith('data:')) return ''
+    const data = line.slice(5).trim()
+    if (!data || data === '[DONE]') return ''
+    return JSON.parse(data).choices?.[0]?.delta?.content || ''
+  })
+}
+
+async function* readLines(body: ReadableStream<Uint8Array>, parse: (line: string) => string): AsyncGenerator<string> {
+  const reader = body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      let i: number
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim()
+        buf = buf.slice(i + 1)
+        if (!line) continue
+        const piece = parse(line)
+        if (piece) yield piece
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+/** What the local model server reports: reachable, which models are loaded, VRAM in use. */
+export async function ollamaStatus(model: string): Promise<{ reachable: boolean; installed: boolean; loaded: boolean; vramGB: number }> {
+  try {
+    const [tags, ps] = await Promise.all([
+      fetch(`${ollamaBase()}/api/tags`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json()),
+      fetch(`${ollamaBase()}/api/ps`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json()),
+    ])
+    const running = (ps.models || []).find((m: { name: string }) => m.name === model)
+    return {
+      reachable: true,
+      installed: (tags.models || []).some((m: { name: string }) => m.name === model),
+      loaded: !!running,
+      vramGB: running ? Math.round((running.size_vram / 1e9) * 10) / 10 : 0,
+    }
+  } catch {
+    return { reachable: false, installed: false, loaded: false, vramGB: 0 }
   }
 }
 
@@ -141,6 +240,7 @@ export async function chatComplete(cfg: LLMConfig, messages: ChatMessage[], opts
     try {
       return await callOllama(messages, cfg.model, opts)
     } catch (err) {
+      if (isAbort(err) || opts.signal?.aborted) throw err
       if (cfg.apiKey && process.env.LLM_FALLBACK !== 'off') {
         console.warn('[llm] local model failed, falling back to OpenRouter:', err instanceof Error ? err.message : err)
         return callOpenRouter(messages, cfg.apiKey, OPENROUTER_DEFAULT_MODEL, opts)

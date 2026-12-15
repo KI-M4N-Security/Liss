@@ -61,6 +61,8 @@ interface CallState {
   setCoveredObjectives: (ids: string[]) => void
   setNextMove: (move: string) => void
   addQuestion: (question: CallQuestion) => void
+  /** patch a card in place (live replies stream into it) */
+  updateQuestion: (id: string, patch: Partial<CallQuestion>) => void
   removeQuestion: (id: string) => void
   clearQuestions: () => void
   addTranscript: (text: string) => void
@@ -119,6 +121,8 @@ export const useCallStore = create<CallState>((set) => ({
   setNextMove: (nextMove) => set({ nextMove }),
   addQuestion: (question) =>
     set((state) => ({ questions: [...state.questions, question] })),
+  updateQuestion: (id, patch) =>
+    set((state) => ({ questions: state.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)) })),
   removeQuestion: (id) =>
     set((state) => ({ questions: state.questions.filter(q => q.id !== id) })),
   clearQuestions: () => set({ questions: [] }),
