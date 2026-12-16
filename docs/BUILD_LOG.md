@@ -5,6 +5,17 @@ Verification rule: after every wave `npm run build` and `npm run lint` must stay
 
 ## Status: WAVE 7 "TwinShot bridge" — build + lint + 11 tests clean, verified against a TwinShot stub; real TwinShot endpoints pending.
 
+## WAVE 7b — Restaurant Suite + unified offer ids (2026-12-16)
+
+- Catalog: `suite-sala` (web + live room plan, bookings, menu, WhatsApp, reviews, from the phone; 690 € + 89 €/mes) leads;
+  `web-local` (Hub template, 450 € + 49 €/mes) is the fallback, never for a restaurant whose site is better than ours.
+- Business profile carries the value framing (replaces phone/WhatsApp-on-paper bookings, double bookings, empty tables;
+  the owner sees the night on the phone; preview bookings are sample data).
+- TwinShot slugs mapped to catalog ids; prep, lead card and prompt show the catalog's names and prices.
+- Saved catalogs/profiles (localStorage + cloud) pick up the new built-ins without losing Fran's edits.
+- Verified with the real dossier of lead 1487: card + prep lead with the Suite at 690 € + 89 €/mes, Web as fallback.
+- Seen, not fixed: "Volver a preparar" (small model) invented an anecdote and "15-20 reservas por noche" in the prep.
+
 ## WAVE 7 — TwinShot bridge (daily shots)
 
 - `/dashboard/prep?twinshot=<id>&api=<base>` imports the lead dossier into a client (upsert on `twinshotId`), pre-fills

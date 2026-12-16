@@ -179,24 +179,86 @@ export function dossierToClient(d: TwinShotDossier, api: string, existing?: Part
   }
 }
 
+// --- offers ----------------------------------------------------------------------------------
+
+/** TwinShot offer slug → Liss catalog id (until TwinShot sends the catalog ids itself). */
+export const TWINSHOT_OFFER_ID: Record<string, string> = {
+  web_restaurante: 'web-local',
+  pedidos_reservas_wa: 'suite-sala',
+}
+
+/** The restaurant offers: Suite first, Web as the fallback. */
+const SUITE = 'suite-sala'
+const WEB = 'web-local'
+
+export interface CatalogOffer {
+  id: string
+  name: string
+  price: string
+  active?: boolean
+}
+
+export interface OfferStep {
+  label: string
+  /** catalog id ('' when TwinShot's offer has no match in the catalog) */
+  id: string
+  name: string
+  price: string
+}
+
+export interface OfferPlan {
+  steps: OfferStep[]
+  note: string
+}
+
+export function catalogIdFor(slug: string): string {
+  return TWINSHOT_OFFER_ID[slug] || slug
+}
+
+/**
+ * What to pitch, from TwinShot's offer ladder and Liss's catalog (names and prices always from the
+ * catalog when the offer maps to it). Restaurants: the Suite leads, the Web is the fallback, and a
+ * restaurant whose site is already strong never gets the Web. Anything else keeps entry → real.
+ */
+export function offerPlan(offer: TwinShotDossier['offer'], segment: string, catalog: CatalogOffer[]): OfferPlan {
+  const active = catalog.filter((c) => c.active !== false)
+  const find = (id: string) => active.find((c) => c.id === id)
+  const step = (label: string, o: TwinShotOffer | CatalogOffer): OfferStep => {
+    const c = find('slug' in o ? catalogIdFor(o.slug) : o.id)
+    return c ? { label, id: c.id, name: c.name, price: c.price } : { label, id: '', name: o.name, price: o.price }
+  }
+  const offers = [offer.entry, offer.real].filter((o): o is TwinShotOffer => !!o)
+  const suite = find(SUITE)
+  const web = find(WEB)
+  if (suite && offers.some((o) => [SUITE, WEB].includes(catalogIdFor(o.slug)))) {
+    const strongSite = segment === 'strong'
+    return {
+      steps: [step('Propón', suite), ...(web && !strongSite ? [step('Si es demasiado', web)] : [])],
+      note: strongSite ? 'Su web ya es buena: no le vendas web, véndele el control de su sala.' : '',
+    }
+  }
+  return { steps: offers.map((o, i) => step(i === 0 ? 'Entrada' : 'Después', o)), note: '' }
+}
+
+function planLine(plan: OfferPlan): string {
+  const steps = plan.steps.map((x) => `${x.label}: ${x.name}${x.price ? ` (${x.price})` : ''}`).join(' → ')
+  return [steps, plan.note].filter(Boolean).join('. ')
+}
+
 function score(v: number | null): string {
   return v === null ? '' : `${v}/10 · `
 }
 
 /**
  * A prep sheet straight from the dossier: the hook opens, the 3D hypothesis comes from TwinShot's
- * evidence, the offer ladder goes entry first, the preview is the proof. "Preparar" in Liss then
+ * evidence, the offer plan comes from the catalog (Suite first for restaurants), the preview is the proof. "Preparar" in Liss then
  * writes the questions on top of it (the dossier is in the client prompt).
  */
-export function dossierToPrep(d: TwinShotDossier, catalogIds: string[], now = new Date()): ClientPrep {
-  const inCatalog = (o: TwinShotOffer | null) => (o && catalogIds.includes(o.slug) ? o.slug : '')
-  const ladder = [
-    d.offer.entry && `Entrada: ${d.offer.entry.name}${d.offer.entry.price ? ` (${d.offer.entry.price})` : ''}`,
-    d.offer.real && `después: ${d.offer.real.name}${d.offer.real.price ? ` (${d.offer.real.price})` : ''}`,
-  ].filter(Boolean).join(' → ')
+export function dossierToPrep(d: TwinShotDossier, catalog: CatalogOffer[], now = new Date()): ClientPrep {
+  const plan = offerPlan(d.offer, d.segment, catalog)
   return {
-    fitSolutionId: inCatalog(d.offer.entry) || inCatalog(d.offer.real),
-    fitWhy: ladder,
+    fitSolutionId: plan.steps.find((x) => x.id)?.id || '',
+    fitWhy: planLine(plan),
     hypothesis: {
       dolor: `${score(d.d3.dolor)}${d.d3.why.dolor.join('; ') || 'sin evidencia en TwinShot'}`,
       dinero: `${score(d.d3.dinero)}${d.d3.why.dinero.join('; ') || 'sin evidencia en TwinShot'}`,
@@ -221,18 +283,16 @@ export const SEGMENT_LABEL: Record<string, string> = {
   strong: 'web buena',
 }
 
-export function twinshotPromptLines(t: TwinShotLink | undefined): string[] {
+export function twinshotPromptLines(t: TwinShotLink | undefined, catalog: CatalogOffer[] = []): string[] {
   if (!t) return []
-  const ladder = [t.offer.entry && `entrada ${t.offer.entry.name} (${t.offer.entry.price})`, t.offer.real && `después ${t.offer.real.name} (${t.offer.real.price})`]
-    .filter(Boolean)
-    .join(' → ')
+  const ladder = planLine(offerPlan(t.offer, t.segment, catalog))
   return [
     `- Investigación previa (TwinShot, lead #${t.id}, tier ${t.tier || '?'}): estimaciones de antes de hablar, NO palabras del cliente.`,
     t.hook ? `- Gancho verificado para abrir: ${t.hook}` : '',
     t.gaps.length ? `- Huecos detectados en su web/presencia: ${t.gaps.slice(0, 5).join('; ')}` : '',
     t.strengths.length ? `- Lo que ya hace bien: ${t.strengths.slice(0, 4).join('; ')}` : '',
     `- 3D estimadas: dolor ${t.d3.dolor ?? '?'}/10, dinero ${t.d3.dinero ?? '?'}/10, deseo ${t.d3.deseo ?? '?'}/10`,
-    ladder ? `- Escalera de oferta: ${ladder}` : '',
+    ladder ? `- Qué proponer: ${ladder}` : '',
     t.preview ? `- Preview ya hecho para él: ${t.preview.url}` : '',
     t.langs.length ? `- Idiomas de su web: ${t.langs.join(', ')}` : '',
   ].filter(Boolean)

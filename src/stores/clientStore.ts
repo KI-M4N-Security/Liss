@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ThreeD, ThreeDKey } from '@/lib/salesMethod'
 import { twinshotPromptLines, type TwinShotLink } from '@/lib/twinshot'
+import { loadSolutions } from '@/lib/solutions'
 
 export type ClientStage = 'nuevo' | 'cualificacion' | 'propuesta' | 'cliente' | 'perdido'
 
@@ -200,7 +201,7 @@ export function clientToPrompt(c: Client | undefined | null): string {
     c.vocabulary.length ? `- Sus palabras y expresiones (úsalas): ${c.vocabulary.slice(0, 15).join(' · ')}` : '',
     c.history.length ? `- Última reunión (${c.history[0].mode}): ${c.history[0].summary.slice(0, 400)}` : '',
     ...meetingFactsLines(c.lastMeeting),
-    ...twinshotPromptLines(c.twinshot),
+    ...twinshotPromptLines(c.twinshot, loadSolutions()),
   ]
   return lines.filter(Boolean).join('\n')
 }

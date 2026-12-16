@@ -43,8 +43,7 @@ export async function importLead(leadId: string, api: string): Promise<{ clientI
   // a prep Liss already wrote (with questions) is kept; a dossier prep is refreshed
   const current = useClientStore.getState().clients.find((c) => c.id === clientId)
   if (!current?.prep || current.prep.source === 'twinshot') {
-    const catalogIds = loadSolutions().filter((s) => s.active).map((s) => s.id)
-    const prep = dossierToPrep(dossier, catalogIds)
+    const prep = dossierToPrep(dossier, loadSolutions())
     store.update(clientId, { prep, ...(prep.fitSolutionId && !current?.recommendedSolutionId ? { recommendedSolutionId: prep.fitSolutionId } : {}) })
   }
   return { clientId }

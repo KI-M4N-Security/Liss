@@ -3,7 +3,7 @@
 // and inject them into every prompt. This makes Liss specific even with zero document uploads.
 // Stored in localStorage (client, synced to Supabase by lib/cloudSync) and passed to the API via the `x-business` header (base64 JSON).
 
-import { markSettingsChanged } from './syncEvents'
+import { markSettingsChanged } from './syncEvents.ts'
 
 export interface BusinessProfile {
   /** who we are */
@@ -25,9 +25,14 @@ export interface BusinessProfile {
 export const DEFAULT_BUSINESS_PROFILE: BusinessProfile = {
   seller: 'Fran — diseño y gestión de webs para negocios locales (Dénia / Marina Alta).',
   offer:
-    'Rediseño de la web del negocio con un preview personalizado hecho a medida antes de contratar, ' +
-    'más mantenimiento y mejoras continuas en un retainer mensual. Para inmobiliarias: Paradax, un SaaS propio.',
-  pricing: '€450 de setup inicial + €49/mes de retainer (restaurantes). Paradax: precio por agencia, configurable.',
+    'Para restaurantes, primero la Suite: su web + mapa de sala en directo, reservas, carta, mensajes de WhatsApp y reseñas, ' +
+    'todo llevado desde el móvil. Sustituye las reservas por teléfono y WhatsApp apuntadas en papel, las dobles reservas y las mesas vacías: ' +
+    'el dueño ve toda la noche en el móvil. Si la Suite es demasiado, solo la web (plantilla Hub) con mantenimiento; ' +
+    'a un restaurante con una web mejor que la nuestra no se le vende web, se le vende el control de su sala. ' +
+    'Siempre con un preview con su marca antes de contratar (sus reservas son datos de ejemplo). Para inmobiliarias: Paradax, un SaaS propio.',
+  pricing:
+    'Restaurantes: Suite 690 € de puesta en marcha + 89 €/mes (la que se propone primero); Web 450 € + 49 €/mes como alternativa. ' +
+    'Paradax: precio por agencia, configurable.',
   included:
     'Diseño a medida, puesta en marcha, hosting y dominio gestionados, cambios y mejoras mensuales, ' +
     'soporte directo. El cliente no toca nada técnico: nos encargamos nosotros.',
@@ -40,6 +45,24 @@ export const DEFAULT_BUSINESS_PROFILE: BusinessProfile = {
   language: 'es',
 }
 
+/** Earlier built-in values: a saved profile still holding one of them gets the current text. */
+const PREVIOUS_DEFAULTS: Partial<Record<keyof BusinessProfile, string[]>> = {
+  offer: [
+    'Rediseño de la web del negocio con un preview personalizado hecho a medida antes de contratar, ' +
+      'más mantenimiento y mejoras continuas en un retainer mensual. Para inmobiliarias: Paradax, un SaaS propio.',
+  ],
+  pricing: ['€450 de setup inicial + €49/mes de retainer (restaurantes). Paradax: precio por agencia, configurable.'],
+}
+
+/** Saved values win, except fields still equal to an earlier built-in value (never edited). */
+export function upgradeBusinessProfile(saved: Partial<BusinessProfile>): BusinessProfile {
+  const out = { ...DEFAULT_BUSINESS_PROFILE, ...saved }
+  for (const [k, olds] of Object.entries(PREVIOUS_DEFAULTS) as [keyof BusinessProfile, string[]][]) {
+    if (olds.includes(String(out[k]))) (out as Record<string, unknown>)[k] = DEFAULT_BUSINESS_PROFILE[k]
+  }
+  return out
+}
+
 const STORAGE_KEY = 'liss-business-profile'
 
 export function loadBusinessProfile(): BusinessProfile {
@@ -48,7 +71,7 @@ export function loadBusinessProfile(): BusinessProfile {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return DEFAULT_BUSINESS_PROFILE
     const parsed = JSON.parse(raw)
-    return { ...DEFAULT_BUSINESS_PROFILE, ...parsed }
+    return upgradeBusinessProfile(parsed)
   } catch {
     return DEFAULT_BUSINESS_PROFILE
   }
@@ -93,7 +116,7 @@ export function decodeBusinessHeader(header: string | null | undefined): Busines
   try {
     const json = Buffer.from(header, 'base64').toString('utf-8')
     const parsed = JSON.parse(json)
-    return { ...DEFAULT_BUSINESS_PROFILE, ...parsed }
+    return upgradeBusinessProfile(parsed)
   } catch {
     return null
   }

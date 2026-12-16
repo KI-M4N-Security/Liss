@@ -39,7 +39,8 @@
 
 ## Sales copilot (v2)
 - Method lives in `src/lib/salesMethod.ts` (4 phases + 3D rule); modes in `src/lib/modes.ts` (Cualificación / Brief / Propuesta)
-- Solutions catalog `src/lib/solutions.ts`, client dossiers `src/stores/clientStore.ts` (localStorage), Calendly questions `src/lib/intake.ts`
+- Solutions catalog `src/lib/solutions.ts` (restaurants: `suite-sala` Suite 690 € + 89 €/mes first, `web-local` Web 450 € + 49 €/mes as fallback;
+  saved catalogs/profiles gain new built-ins and refresh untouched ones via `upgradeSolutions` / `upgradeBusinessProfile`), client dossiers `src/stores/clientStore.ts` (localStorage), Calendly questions `src/lib/intake.ts`
 - `/api/chat` actions: `coach` (live tick), `prep_client`, `recap` (`threed` for Cualificación), plus legacy ones
 - Audio: self-contained 6 s segments (`src/lib/segmentedRecorder.ts`) — never re-send the accumulated recording
 - Design: `docs/liss-sales-copilot.md`; status: `docs/BUILD_LOG.md`
@@ -75,5 +76,7 @@
 - Out: when the recap is filed for a TwinShot client, `POST <api>/api/leads/<id>/call` (idempotent on `call_id`).
   Outcome: `meeting` only if Fran proposed a dated meeting and the client said yes in the next line; unsure →
   `callback`. No-answer calls: quick buttons in the after-call view. Resend from Historial.
+- Offers: `offerPlan()` maps TwinShot slugs to catalog ids (`web_restaurante`→`web-local`, `pedidos_reservas_wa`→`suite-sala`),
+  names/prices from the catalog; restaurants get Suite first, Web as fallback, never Web when the site is `strong`.
 - Pure mapping in `src/lib/twinshot.ts` (tested), side effects in `src/lib/twinshotSync.ts`.
 - Recap grounding (`groundRecapStory`): situation A/B and objections must be the client's words.

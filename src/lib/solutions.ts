@@ -1,8 +1,8 @@
 // Solutions catalog — everything Fran can offer, so Liss can match the right one to each client.
-// Seeded from the real offers (restaurant retainer + Paradax tiers from MASTER-ROADMAP /
+// Seeded from the real offers (restaurant Suite + Web, Paradax tiers from MASTER-ROADMAP /
 // PITCH-STRATEGY-WEEK). Editable in /dashboard/playbook, stored in localStorage.
 
-import { markSettingsChanged } from './syncEvents'
+import { markSettingsChanged } from './syncEvents.ts'
 
 export interface Solution {
   id: string
@@ -29,12 +29,52 @@ export interface Solution {
 
 export const DEFAULT_SOLUTIONS: Solution[] = [
   {
+    id: 'suite-sala',
+    name: 'Suite: web + sala, reservas y carta',
+    line: 'Restaurantes',
+    price: '690 € de puesta en marcha + 89 €/mes',
+    idealFor:
+      'Restaurantes y bares de la Marina Alta que reservan por teléfono o WhatsApp y lo apuntan en papel. La que se propone primero. ' +
+      'También para los que ya tienen buena web: a esos no se les vende una web, se les vende el control de su sala.',
+    pains: [
+      'Reservas por teléfono y por WhatsApp apuntadas en papel',
+      'Dobles reservas y mesas que se quedan vacías',
+      'Grupos grandes que hay que encajar juntando mesas a mano',
+      'Llamadas en mitad del servicio que nadie puede coger',
+      'El dueño no ve cómo va la noche si no está en el local',
+      'Mensajes de WhatsApp y reseñas repartidos y sin contestar',
+    ],
+    outcomes: [
+      'Ver toda la noche en el móvil: mesas libres, reservadas y sentadas',
+      'Todas las reservas en un solo sitio, sin papel ni dobles reservas',
+      'Grupos grandes colocados solos: la Sala junta mesas',
+      'Web, carta, mensajes de WhatsApp y reseñas llevados desde el mismo móvil',
+    ],
+    proof: [
+      'Incluye su web, el mapa de sala, reservas, carta, mensajes de WhatsApp y reseñas',
+      'Mapa de sala en directo (libre / reservada / sentada) con barra de horas y walk-ins',
+      'Asignación de mesas que junta mesas para grupos grandes',
+      'Todo se lleva desde el móvil',
+      'Preview con su marca antes de pagar (las reservas que salen son datos de ejemplo)',
+      'Trato directo con Fran, en Dénia',
+    ],
+    notFor: 'Negocios sin sala ni reservas (comercios, solo para llevar): ahí, la Web.',
+    avoid: [
+      'Presentar las reservas del preview como reales: son datos de ejemplo',
+      'Prometer cifras de reservas o de facturación que no tengamos',
+      'Hablar de web a un restaurante que ya tiene buena web: el tema es su sala',
+    ],
+    gateway: 'Enseñarle en el móvil el preview con su sala: una noche con datos de ejemplo',
+    active: true,
+  },
+  {
     id: 'web-local',
-    name: 'Web + mantenimiento para negocio local',
+    name: 'Web + mantenimiento (plantilla Hub)',
     line: 'Webs locales',
     price: '450 € de puesta en marcha + 49 €/mes',
     idealFor:
-      'Restaurantes, bares y comercios de la Marina Alta sin web, con web anticuada/no adaptada a móvil, o que dependen solo de Instagram, Google o plataformas.',
+      'Restaurantes, bares y comercios de la Marina Alta sin web, con web anticuada/no adaptada a móvil, o que dependen solo de Instagram, Google o plataformas. ' +
+      'En restaurantes, la alternativa cuando la Suite es demasiado para ellos.',
     pains: [
       'No aparecen bien en Google o el turista no los encuentra en su idioma',
       'Carta/servicios desactualizados o en PDF',
@@ -52,7 +92,9 @@ export const DEFAULT_SOLUTIONS: Solution[] = [
       'Trato directo con Fran, en Dénia',
       'Hosting, dominio, cambios y soporte incluidos en la cuota',
     ],
-    notFor: 'Negocios que necesitan un e-commerce grande o integraciones a medida complejas.',
+    notFor:
+      'Negocios que necesitan un e-commerce grande o integraciones a medida complejas. ' +
+      'Restaurantes cuya web ya es mejor que la nuestra: a esos, la Suite, nunca la Web.',
     avoid: ['Decir que su web actual es "mala" o "vieja": mejor "se ha quedado corta"'],
     gateway: 'Enseñar el preview personalizado y ajustar 2-3 detalles juntos',
     active: true,
@@ -137,7 +179,56 @@ export const DEFAULT_SOLUTIONS: Solution[] = [
   },
 ]
 
+/** Earlier built-in versions, so a saved catalog that was never edited picks up the new text. */
+const PREVIOUS_DEFAULTS: Solution[] = [
+  {
+    id: 'web-local',
+    name: 'Web + mantenimiento para negocio local',
+    line: 'Webs locales',
+    price: '450 € de puesta en marcha + 49 €/mes',
+    idealFor:
+      'Restaurantes, bares y comercios de la Marina Alta sin web, con web anticuada/no adaptada a móvil, o que dependen solo de Instagram, Google o plataformas.',
+    pains: [
+      'No aparecen bien en Google o el turista no los encuentra en su idioma',
+      'Carta/servicios desactualizados o en PDF',
+      'Dependen de plataformas con comisión para reservas o pedidos',
+      'Nadie les mantiene la web; cada cambio es un problema',
+      'La imagen online no refleja la calidad real del negocio',
+    ],
+    outcomes: [
+      'Más reservas y contactos directos, sin comisión',
+      'Imagen a la altura del negocio',
+      'Olvidarse de la parte técnica: cambios incluidos cada mes',
+    ],
+    proof: [
+      'Preview con su marca preparado antes de la reunión: lo ven antes de pagar',
+      'Trato directo con Fran, en Dénia',
+      'Hosting, dominio, cambios y soporte incluidos en la cuota',
+    ],
+    notFor: 'Negocios que necesitan un e-commerce grande o integraciones a medida complejas.',
+    avoid: ['Decir que su web actual es "mala" o "vieja": mejor "se ha quedado corta"'],
+    gateway: 'Enseñar el preview personalizado y ajustar 2-3 detalles juntos',
+    active: true,
+  },
+]
+
+/**
+ * A saved catalog (localStorage / cloud) keeps Fran's edits, but gains the built-in offers it lacks
+ * (new ones go first, in catalog order) and refreshes built-in entries he never touched.
+ */
+export function upgradeSolutions(saved: Solution[], defaults: Solution[] = DEFAULT_SOLUTIONS, previous: Solution[] = PREVIOUS_DEFAULTS): Solution[] {
+  const same = (a: Solution, b: Solution) => JSON.stringify(a) === JSON.stringify(b)
+  const fresh = new Map(defaults.map((d) => [d.id, d]))
+  const kept = saved.map((x) => {
+    const d = fresh.get(x.id)
+    return d && previous.some((p) => p.id === x.id && same(p, x)) ? d : x
+  })
+  const have = new Set(saved.map((x) => x.id))
+  return [...defaults.filter((d) => !have.has(d.id)), ...kept]
+}
+
 const STORAGE_KEY = 'liss-solutions'
+
 
 export function loadSolutions(): Solution[] {
   if (typeof window === 'undefined') return DEFAULT_SOLUTIONS
@@ -145,7 +236,7 @@ export function loadSolutions(): Solution[] {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return DEFAULT_SOLUTIONS
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length ? (parsed as Solution[]) : DEFAULT_SOLUTIONS
+    return Array.isArray(parsed) && parsed.length ? upgradeSolutions(parsed as Solution[]) : DEFAULT_SOLUTIONS
   } catch {
     return DEFAULT_SOLUTIONS
   }

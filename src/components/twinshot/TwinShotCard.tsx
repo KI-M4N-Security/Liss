@@ -3,10 +3,14 @@
 // What TwinShot found before the call — research, not the client's words.
 
 import { ExternalLink } from 'lucide-react'
-import { SEGMENT_LABEL, type TwinShotLink } from '@/lib/twinshot'
+import { offerPlan, SEGMENT_LABEL, type TwinShotLink } from '@/lib/twinshot'
+import { loadSolutions } from '@/lib/solutions'
+import { useState } from 'react'
 import { TwinShotStatusLine } from '@/components/call/TwinShotReport'
 
 export function TwinShotCard({ t }: { t: TwinShotLink }) {
+  const [catalog] = useState(() => loadSolutions())
+  const plan = offerPlan(t.offer, t.segment, catalog)
   const badges = [t.tier && `Tier ${t.tier}`, t.shot !== null && `Shot ${t.shot}`, t.channel && `Canal: ${t.channel}`, SEGMENT_LABEL[t.segment] && `Web: ${SEGMENT_LABEL[t.segment]}`].filter(Boolean) as string[]
   return (
     <div className="glass-card rounded-2xl p-5 space-y-3">
@@ -35,11 +39,16 @@ export function TwinShotCard({ t }: { t: TwinShotLink }) {
             {t.gaps.slice(0, 4).map((g, i) => <p key={i} className="text-xs text-muted-foreground">• {g}</p>)}
           </div>
         )}
-        {(t.offer.entry || t.offer.real) && (
+        {plan.steps.length > 0 && (
           <div>
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Escalera de oferta</p>
-            {t.offer.entry && <p className="text-xs"><span className="text-gold">1 · Entrada:</span> {t.offer.entry.name}{t.offer.entry.price && <span className="text-muted-foreground"> · {t.offer.entry.price}</span>}</p>}
-            {t.offer.real && <p className="text-xs"><span className="text-gold">2 · Después:</span> {t.offer.real.name}{t.offer.real.price && <span className="text-muted-foreground"> · {t.offer.real.price}</span>}</p>}
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Qué proponer</p>
+            {plan.steps.map((x, i) => (
+              <p key={i} className="text-xs">
+                <span className="text-gold">{i + 1} · {x.label}:</span> {x.name}
+                {x.price && <span className="text-muted-foreground"> · {x.price}</span>}
+              </p>
+            ))}
+            {plan.note && <p className="text-xs text-muted-foreground mt-0.5">{plan.note}</p>}
           </div>
         )}
       </div>
